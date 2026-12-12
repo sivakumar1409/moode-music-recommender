@@ -4,6 +4,8 @@
   * the recommender keeps the embeddings in memory and picks the next song (no AI model is loaded, so it is light)
   * the moOde helper (a thread) watches the player and keeps the next songs queued; it asks the recommender
     directly, no network in between
+  * it learns from your skips and plays (taste.py): skipped songs, their neighbours and artists are pushed down,
+    what you finish is pushed up; see the "Learning" card on the page
   * the control page (http://<this machine>:8780) shows what is running and starts/stops the embedder by hand
 
 The embedder is NOT part of it: update.py is a separate program, started every 2 hours by a timer or by the
@@ -27,6 +29,7 @@ from http.server import ThreadingHTTPServer
 import config
 import moode_helper
 import server
+import taste
 import webui
 
 log = logging.getLogger("musicrec")
@@ -44,7 +47,7 @@ def build(args):
 
     helper = thread = None
     if args.mpd_host:
-        helper = moode_helper.Helper(args, suggest=state.suggest)
+        helper = moode_helper.Helper(args, suggest=state.suggest, on_play=state.refresh_taste, nearest=state.nearest_of)
         thread = threading.Thread(target=helper.run, name="moode-helper", daemon=True)
         thread.start()
     else:
@@ -67,7 +70,8 @@ def build(args):
             return True, "Reloaded." if out["reloaded"] else "Already up to date."
         return False, f"Reload failed: {out.get('error')}"
 
-    webui.HOOKS.update(server=server_info, helper=helper_info, reload=reload_info)
+    webui.HOOKS.update(server=server_info, helper=helper_info, reload=reload_info, learning=state.learning_info,
+                       learning_toggle=lambda on: (taste.set_enabled(on), state.refresh_taste()))
 
     class Handler(webui.Handler):
         def do_GET(self):

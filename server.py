@@ -23,12 +23,17 @@ import time
 import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import numpy as np
+
 import config
 import store
+import taste
 from recommender import Recommender
 
 log = logging.getLogger("musicrec.server")
-RELOAD_CHECK_SECONDS = 30
+RELOAD_CHECK_SECONDS = 30      # how often the embedding files are checked for new songs
+TASTE_CHECK_SECONDS = 5        # how often the play log is checked (a skip is learned within seconds)
+TASTE_REFRESH_SECONDS = 300    # time-of-day taste moves with the clock
 MAX_CONTEXT = 40
 
 
@@ -45,6 +50,8 @@ class State:
         self.rec = None
         self.index = {}          # NFC(rel_path) of every file copy -> row in the recommender
         self.loaded_at = 0.0
+        self.taste = taste.Taste()
+        self.taste_sig, self.taste_at = 0, 0.0
 
     def signature(self):
         return tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in (config.DB_PATH, config.EMB_DB_PATH))
@@ -65,16 +72,54 @@ class State:
             lib.close()
             emb.close()
         rec = Recommender(groups)
+        try:
+            rec.bias = self.taste.compute(groups.X, groups.artist, groups.title, index)
+        except Exception as e:                                # learning must never stop recommendations
+            log.warning("learning skipped: %s", e)
         with self.lock:
             self.rec, self.index, self.sig, self.loaded_at = rec, index, sig, time.time()
         log.info("loaded %d songs (%s)", len(groups.gid), self.model)
         return True
 
+    def refresh_taste(self):
+        """Re-learn from the play log now (the moOde helper calls this the moment you skip or finish a song)."""
+        with self.lock:
+            rec, index = self.rec, self.index
+        if rec is None:
+            return
+        bias = self.taste.compute(rec.g.X, rec.g.artist, rec.g.title, index)
+        with self.lock:
+            if self.rec is rec:
+                rec.bias = bias
+        self.taste_sig, self.taste_at = self.taste.mtime(), time.time()
+
+    def learning_info(self):
+        return dict(self.taste.info)
+
+    def nearest_of(self, rel, candidates, k=None):
+        """Which of the candidate songs are among the k songs that sound closest to `rel`."""
+        k = k or int(taste.settings()["neighbour_count"])
+        with self.lock:
+            rec, index = self.rec, self.index
+            i = index.get(nfc(rel)) if rec is not None else None
+            if i is None:
+                return []
+            sim = rec.g.X @ rec.g.X[i]
+            sim[i] = -1.0
+            near = set(np.argpartition(-sim, min(k, len(sim) - 1))[:k].tolist())
+            return [c for c in candidates if index.get(nfc(c)) in near]
+
     def watch(self):
+        tick = 0
         while True:
-            time.sleep(RELOAD_CHECK_SECONDS)
+            time.sleep(TASTE_CHECK_SECONDS)
+            tick += TASTE_CHECK_SECONDS
             try:
-                self.reload()
+                if tick >= RELOAD_CHECK_SECONDS:
+                    tick = 0
+                    self.reload()
+                if self.taste.mtime() != self.taste_sig or time.time() - self.taste_at > TASTE_REFRESH_SECONDS:
+                    self.refresh_taste()
             except Exception as e:                            # database busy or half-written: try again later
                 log.warning("reload skipped: %s", e)
 

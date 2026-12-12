@@ -14,12 +14,13 @@ and, later, what you actually play and skip.
 | `selftest.py` | Checks that need no AI model (audio decoding, fake-embedding end-to-end run). |
 
 | `update.py` | One scheduled job: scan, and embed only if something is new. Skips while music plays and stops at once if music starts. |
+| `taste.py` | Learns from `data/plays.sqlite` (skips, finished songs, artists, album folders, time of day) and nudges the scores. |
 | `musicrec_app.py` | The always-on program: recommender + moOde helper + control page in one process (one port, 8780). |
 | `server.py`, `moode_helper.py`, `webui.py` | The parts `musicrec_app.py` is made of (the recommender, the helper that keeps 2 songs queued and logs plays to `data/plays.sqlite`, the control page). |
 | `check_install.py`, `install.sh`, `uninstall.sh`, `bin/musicrec`, `deploy/` | Installation on the Pi: see `deploy/README.md`. |
 | `tests/` | Tests of the queue rules and moOde checks against a simulated moOde. |
 
-Not built yet: the learned layer that uses `plays.sqlite` (your skips and plays) to adjust the suggestions.
+Learning from your skips and plays is built in (`taste.py`, see "Learning" in `deploy/README.md`).
 
 ## Setup on the Mac (once)
 

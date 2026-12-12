@@ -92,6 +92,32 @@ def main():
     wait_for(lambda: len(mpd.queue) == 4, "one more queued when the second-last song starts")
     check(helper.status_text == "connected", "helper status text says connected")
 
+    print("learning from a skip, immediately")
+    pool = [r[0] for r in reps[:400]]
+    victim = start[3]
+    row = state.index[victim]
+    mpd.reset([f"{t.PREFIX}/{victim}", f"{t.PREFIX}/{start[1]}"])
+    mpd.play(0)
+    wait_for(lambda: len(mpd.queue) == 3, "queue filled behind the song that is about to be skipped")
+    nbr = state.nearest_of(victim, [r for r in pool if r != victim])[0]
+    mpd.add(f"{t.PREFIX}/{nbr}")                               # a song the recommender queued, very like the victim
+    helper.added_ids.append(mpd.queue[-1]["id"])
+    before_bias = float(state.rec.bias[row])
+    mpd.play(1)                                                # SKIP the victim after 0 seconds
+    wait_for(lambda: float(state.rec.bias[row]) < -0.2, "the skip is learned within seconds (no restart, no 30 s wait)")
+    check(before_bias == 0.0, "nothing was held against that song before the skip")
+    check(victim in helper.skipped and victim not in list(helper.history), "a skipped song is kept out of the listening context")
+    wait_for(lambda: f"{t.PREFIX}/{nbr}" not in mpd.files(), "a queued song that sounds like the skipped one was taken out")
+    wait_for(lambda: upcoming(mpd) == 2, "and the queue was topped up again")
+    check(f"{t.PREFIX}/{victim}" not in mpd.files()[mpd.pos:], "the skipped song is not queued again")
+    code, body = call("/api/status")
+    ln = json.loads(body)["learning"]
+    check(ln["early_skips"] >= 1 and ln["penalised"], "the control page reports what it learned")
+    code, body = call("/api/learning", {"enabled": False}, {"X-Requested-With": "musicrec-ui"})
+    check(json.loads(body)["ok"] and float(state.rec.bias[row]) == 0.0, "learning can be switched off from the page")
+    call("/api/learning", {"enabled": True}, {"X-Requested-With": "musicrec-ui"})
+    check(float(state.rec.bias[row]) < -0.2, "and back on")
+
     print("reload from the page")
     code, body = call("/api/reload", {}, {"X-Requested-With": "musicrec-ui"})
     check(code == 200 and json.loads(body)["ok"], "the page's reload button works in-process")

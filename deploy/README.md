@@ -152,3 +152,27 @@ It has no password, so anyone on your network can start or stop the embedder. To
 `MUSICREC_HOST="127.0.0.1"` in `musicrec.env` and `sudo systemctl restart musicrec`. The port is `MUSICREC_PORT`.
 On the Mac: `source .venv/bin/activate; MPD_HOST=moode.local MPD_PREFIX=@leaf python musicrec_app.py`, then open
 `http://localhost:8780`.
+
+## Learning from what you play and skip
+
+It starts working with your first skip and gets better with use. Everything is scored on the same scale as the sound
+similarity, where the best pick leads the 10th best by about 0.04 and the 50th by about 0.08 (on your first 636 songs;
+a bigger library packs songs closer, so the same number moves a song further). Effects fade with time.
+
+| What you do | What happens | Size |
+|---|---|---|
+| Skip a song within 30 s (or 20% of it) | that song is pushed far down (gone for weeks, half-way back after 21 days); never queued again this session; stops steering the next picks | -0.25 each, up to -0.50 |
+| ... and the songs that sound closest | the 30 nearest songs are pushed down, nearest most; queued songs we added that are among them are swapped out at once | up to -0.06 |
+| Skip later (before 80% of the song) | the same, but weak | -0.05 |
+| Skip most of an artist's songs | all their songs go down (3+ plays, more than 40% skipped) | up to -0.08 |
+| Skip most of a folder (a film's soundtrack) | the same for the album folder | up to -0.05 |
+| Play to the end (or 80%) | counts as liked: lifts the artist (5+ plays, 60%+ finished) and the folder | up to +0.04 / +0.03 |
+| Play the same song to the end 3+ times, never skipping it | favourite | +0.02 per 3 plays, up to +0.04 |
+| Your overall taste | songs that sound like what you finish go up, like what you skip go down; fades in over the first ~50 plays | up to about +-0.08 |
+| Time of day | what you finish at about this hour on this kind of day (weekday or weekend) goes up; needs 10+ such plays | up to about +0.04 |
+| Pause or stop | nothing | 0 |
+
+Everything older than 90 days is ignored. The control page has a Learning card (what it has learned, which songs are
+pushed down, a switch to turn learning off and on). To change any number, put it in `data/taste.json` (for example
+`{"song_early_skip": -0.15, "neighbour_skip": 0}`); it is picked up within seconds. The names and defaults are at the top of
+`taste.py`. Songs with no artist tag (or "Unknown artist") are left out of the artist rule; the folder rule covers them.

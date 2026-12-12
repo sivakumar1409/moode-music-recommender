@@ -32,6 +32,7 @@ import urllib.request
 from mpd import CommandError, MPDClient, MPDError
 
 import config
+import taste
 
 log = logging.getLogger("musicrec.helper")
 FINISHED_MARGIN = 8.0     # a song that stopped within this many seconds of its end counts as finished
@@ -124,10 +125,15 @@ class PlayLog:
 
 
 class Helper:
-    def __init__(self, a, suggest=None):
+    def __init__(self, a, suggest=None, on_play=None, nearest=None):
         """suggest(context, k, exclude) -> (http status, body): ask an in-process recommender directly instead of
-        over HTTP (that is how the all-in-one program, musicrec_app.py, runs it)."""
-        self.suggest = suggest
+        over HTTP (that is how the all-in-one program, musicrec_app.py, runs it).
+        on_play(): called after every finished or skipped song, so the recommender learns from it at once.
+        nearest(rel, candidates) -> the candidates that sound closest to rel (used to swap out queued songs that
+        are too like one you just skipped)."""
+        self.suggest, self.on_play, self.nearest = suggest, on_play, nearest
+        self.skipped = collections.deque(maxlen=60)        # songs you skipped early this session: never queued again
+        self.just_skipped = None
         self.status_text = "starting"
         self.host, self.port, self.password = a.mpd_host, a.mpd_port, a.mpd_password
         self.prefix = (a.mpd_prefix or "").strip("/")
@@ -207,7 +213,16 @@ class Helper:
             near_end = c["duration"] > 0 and c["elapsed"] >= c["duration"] - FINISHED_MARGIN
             outcome = "finished" if near_end else ("skipped" if playing else "stopped")
             self.playlog.finish(c["row"], c["elapsed"], c["duration"], outcome)
-            self.history.append(c["rel"])
+            if outcome == "skipped" and taste.is_early_skip(c["elapsed"], c["duration"]):
+                self.skipped.append(c["rel"])              # a song you rejected must not steer what comes next
+                self.just_skipped = c["rel"]
+            else:
+                self.history.append(c["rel"])
+            if outcome in ("finished", "skipped") and self.on_play:
+                try:
+                    self.on_play()
+                except Exception as e:
+                    log.warning("learning update failed: %s", e)
             self.cur = None
         if playing:
             song = self.c.currentsong()
@@ -227,23 +242,49 @@ class Helper:
                                             "not adding songs while it is on")
         if "song" not in st or time.time() < self.retry_after:
             return
+        if self.just_skipped and self.nearest:
+            self.replace_similar(st)
+            st = self.c.status()
+        self.just_skipped = None
+        if "song" not in st:
+            return
         pos, length = int(st["song"]), int(st["playlistlength"])
         need = self.ahead - (length - pos - 1)
         if need <= 0:
             return
         entries = self.c.playlistinfo(f"{max(0, pos - 15)}:{length}")
-        queue_rels = [r for r in (self.to_rel(e.get("file")) for e in entries) if r]
+        skipped = set(self.skipped)
+        queue_rels = [r for r in (self.to_rel(e.get("file")) for e in entries) if r and r not in skipped]
         if not queue_rels:
             return self.warn_once("foreign", "the playing queue has no library songs (radio or other source); "
                                              "leaving it alone")
         context = [r for r in self.history if r not in queue_rels] + queue_rels
-        exclude = []
+        exclude = list(skipped)
         for _ in range(need):
             rel = self.add_one(context, exclude)
             if rel is None:
                 self.retry_after = max(self.retry_after, time.time() + 30)
                 return
             context.append(rel)
+
+    def replace_similar(self, st):
+        """You just skipped a song: take out (at most 2) songs WE queued that sound very like it. The normal top-up
+        then fills the gaps, and the learning has already moved the skipped song's neighbours down."""
+        skipped, self.just_skipped = self.just_skipped, None
+        pos, length = int(st.get("song", -1)), int(st.get("playlistlength", 0))
+        if pos < 0 or pos + 1 >= length:
+            return
+        ours = {}
+        for e in self.c.playlistinfo(f"{pos + 1}:{length}"):
+            rel = self.to_rel(e.get("file"))
+            if rel and e.get("id") in {str(i) for i in self.added_ids}:
+                ours[rel] = e["id"]
+        for rel in self.nearest(skipped, list(ours))[:2]:
+            try:
+                self.c.deleteid(ours[rel])
+                log.info("took out a queued song too like the one you skipped: %s", rel.rsplit("/", 1)[-1])
+            except (CommandError, MPDError) as e:
+                log.warning("could not remove a queued song: %s", e)
 
     def ask(self, context, exclude):
         if self.suggest is not None:

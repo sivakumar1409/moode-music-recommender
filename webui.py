@@ -218,7 +218,7 @@ def helper_info():
 
 # musicrec_app.py runs the recommender and the helper inside this same process and plugs in direct versions of
 # these three, so the page needs no HTTP round trip to itself and no process lookup.
-HOOKS = {"server": server_info, "helper": helper_info, "reload": None}
+HOOKS = {"server": server_info, "helper": helper_info, "reload": None, "learning": None, "learning_toggle": None}
 
 
 def status():
@@ -232,6 +232,7 @@ def status():
         "helper": HOOKS["helper"](),
         "embedder": {"running": embedder_running(), "run": run_info(), "log": lines, "log_age": int(time.time() - mtime) if mtime else None,
                      "timer": unit_active("musicrec-update.timer"), "timer_line": " ".join(timer_line.split())},
+        "learning": HOOKS["learning"]() if HOOKS["learning"] else None,
         "player": player_info(),
         "library": library_counts(),
         "recent": recent_plays(),
@@ -291,6 +292,13 @@ def stop_embedding():
     return False, "Nothing was running" if not embedder_running() else "Could not stop it (not allowed to)."
 
 
+def set_learning(on):
+    if not HOOKS["learning_toggle"]:
+        return False, "Learning runs inside musicrec_app.py; it is not available on this page on its own."
+    HOOKS["learning_toggle"](on)
+    return True, "Learning is on." if on else "Learning is off: songs are ranked by sound alone again."
+
+
 def reload_server():
     if HOOKS["reload"]:
         return HOOKS["reload"]()
@@ -333,6 +341,8 @@ pre{margin:8px 0 0;background:var(--bg);border:1px solid var(--bd);border-radius
  <button id="reload" class="sec">Reload recommender data</button></div>
  <label><input type="checkbox" id="force"> Run even while music is playing (and don't stop when a song starts)</label>
  <div id="msg"></div><pre id="log"></pre></div>
+<div class="card"><h2>Learning</h2><div id="learn"></div>
+ <div class="btns"><button id="lt" class="sec">Turn learning off</button></div></div>
 <div class="card"><h2>Recent plays</h2><div id="recent"></div></div>
 </main><script>
 const $=id=>document.getElementById(id);
@@ -367,6 +377,17 @@ async function refresh(){
  }else{fill('emb',[row('Status','idle'+(s.systemd?' · next scheduled run: '+(em.timer==='active'?(em.timer_line||'on'):'timer is off'):''),'ok')]);$('barw').hidden=true}
  $('go').disabled=em.running;$('stop').disabled=!em.running;
  const lg=$('log'),atEnd=lg.scrollTop+lg.clientHeight>=lg.scrollHeight-8;lg.textContent=em.log.join('\n')||'(no log yet)';if(atEnd)lg.scrollTop=lg.scrollHeight;
+ const ln=s.learning;
+ if(!ln){fill('learn',[row('Learning','not available here')]);$('lt').hidden=true}
+ else{$('lt').hidden=false;$('lt').textContent=ln.enabled?'Turn learning off':'Turn learning on';window.learningOn=ln.enabled;
+  const rows=[row('Learning',ln.enabled?'on':'off',ln.enabled?'ok':'warn'),
+   row('Heard in the last 90 days',n(ln.finishes||0)+' finished · '+n(ln.early_skips||0)+' skipped early · '+n(ln.late_skips||0)+' skipped later')];
+  if(ln.enabled){
+   rows.push(row('Your taste / time of day',(ln.taste?'learning':'needs more plays')+' / '+(ln.time_of_day?'learning':'needs more plays')));
+   (ln.penalised||[]).forEach(p=>rows.push(row('Pushed down: '+p.title,(p.artist?p.artist+' · ':'')+p.offset)));
+   (ln.artists||[]).forEach(a=>rows.push(row('Artist: '+a.artist,(a.offset>0?'+':'')+a.offset)));
+   if(ln.favourites)rows.push(row('Favourites boosted',n(ln.favourites)+' songs'))}
+  fill('learn',rows)}
  fill('recent',s.recent.length?s.recent.map(r=>row(r.song,r.when+' · '+r.outcome+' · '+r.by)):[row('Nothing played yet','')]);
 }
 async function act(path,body){$('msg').textContent='…';
@@ -376,6 +397,7 @@ async function act(path,body){$('msg').textContent='…';
 $('go').onclick=()=>act('/api/embed/start',{force:$('force').checked});
 $('stop').onclick=()=>act('/api/embed/stop');
 $('reload').onclick=()=>act('/api/reload');
+$('lt').onclick=()=>act('/api/learning',{enabled:!window.learningOn});
 refresh();setInterval(refresh,3000);
 </script></body></html>
 """
@@ -415,6 +437,8 @@ class Handler(BaseHTTPRequestHandler):
             ok, msg = stop_embedding()
         elif self.path == "/api/reload":
             ok, msg = reload_server()
+        elif self.path == "/api/learning":
+            ok, msg = set_learning(bool(body.get("enabled")))
         else:
             return self._send(404, {"error": "not_found"})
         self._send(200, {"ok": ok, "message": msg})

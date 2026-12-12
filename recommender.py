@@ -18,6 +18,7 @@ import argparse
 import numpy as np
 
 import store
+from taste import NO_ARTIST
 
 
 class Recommender:
@@ -45,9 +46,10 @@ class Recommender:
         centroid = (X[history] * weights[:, None]).sum(0)
         centroid /= np.linalg.norm(centroid) + 1e-9
         score = self.w_cur * sim_cur + self.w_sess * (X @ centroid) + self.bias
-        recent_artists = {self.g.artist[i] for i in history[-self.artist_window:] if self.g.artist[i]}
+        recent_artists = {self.g.artist[i] for i in history[-self.artist_window:]
+                          if (self.g.artist[i] or "").strip().lower() not in NO_ARTIST}
         if recent_artists:
-            same = np.array([a in recent_artists for a in self.g.artist])
+            same = np.array([a in recent_artists for a in self.g.artist])      # placeholders never match
             score = score - self.artist_penalty * same
         if self.explore:
             score = score + self.explore * self.rng.gumbel(size=len(score))

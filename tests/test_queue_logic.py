@@ -96,6 +96,13 @@ def serve_mpd(mpd):
                         mpd.queue.append({"id": str(mpd.next_id), "file": args[0]})
                         mpd.next_id += 1
                         out = [("Id", mpd.next_id - 1)]
+                    elif cmd == "deleteid":
+                        for k, q in enumerate(mpd.queue):
+                            if q["id"] == args[0]:
+                                del mpd.queue[k]
+                                if k < mpd.pos:
+                                    mpd.pos -= 1
+                                break
                     elif cmd == "lsinfo":
                         d = args[0] if args else ""
                         out = [("file", q) for q in sorted(mpd.known) if os.path.dirname(q) == d]
