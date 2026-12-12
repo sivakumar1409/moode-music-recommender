@@ -1,3 +1,18 @@
+## One-line install (no git needed)
+
+On the Pi, from your normal user:
+
+```
+curl -fsSL https://raw.githubusercontent.com/sivakumar1409/moode-music-recommender/main/bootstrap.sh \
+  | sudo bash -s -- --mpd-host localhost --library /mnt/NAS/<your music folder>
+```
+
+It downloads the code into `~/music-recommender`, then runs `install.sh` with the same options.
+Copy `data/` from the Mac first (`rsync -av data/ pi@<pi>:~/music-recommender/data/`; the folder
+is created by the installer, so run the installer once or `mkdir -p` it first).
+Re-running the same line updates the code and keeps `data/`, the venv and `musicrec.env`.
+Private repository: add `GITHUB_TOKEN=<token with read access>` (see the comments in `bootstrap.sh`).
+
 # Installing on the NAS Raspberry Pi (Raspberry Pi OS Lite, 64-bit)
 
 Three parts run on that Pi, next to the NAS and qBittorrent:
