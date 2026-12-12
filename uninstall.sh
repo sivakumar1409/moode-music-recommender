@@ -6,12 +6,12 @@ PROJECT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SYSTEMD_DIR="${MUSICREC_SYSTEMD_DIR:-/etc/systemd/system}"
 [ "$(id -u)" -eq 0 ] || { echo "please run with sudo"; exit 1; }
 
-for u in musicrec-helper.service musicrec-server.service musicrec-update.timer musicrec-update.service; do
+for u in musicrec-ui.service musicrec-helper.service musicrec-server.service musicrec-update.timer musicrec-update.service musicrec-update-force.service; do
   systemctl disable --now "$u" 2>/dev/null || true
   rm -f "$SYSTEMD_DIR/$u"
 done
 systemctl daemon-reload
-rm -f /usr/local/bin/musicrec
+rm -f /usr/local/bin/musicrec /etc/sudoers.d/musicrec-ui
 echo "services removed."
 if [ "${1:-}" = "--purge" ]; then
   rm -rf "$PROJECT/.venv" "$PROJECT/hf_cache" "$PROJECT/musicrec.env"

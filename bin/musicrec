@@ -7,7 +7,7 @@ cmd="${1:-help}"; shift || true
 case "$cmd" in
   check)   exec "$PY" check_install.py "$@" ;;
   update)  exec "$PY" update.py "$@" ;;
-  status)  systemctl --no-pager status musicrec-server musicrec-helper musicrec-update.timer | cat ;
+  status)  systemctl --no-pager status musicrec-server musicrec-helper musicrec-ui musicrec-update.timer | cat ;
            echo; "$PY" - <<'PY'
 import config, store
 lc, ec = store.open_lib(), store.open_emb()
@@ -15,7 +15,7 @@ print("songs in library index:", lc.execute("select count(distinct group_id) fro
 print("songs embedded:        ", ec.execute("select count(*) from emb").fetchone()[0], "(files; one copy per song)")
 PY
            ;;
-  logs)    exec journalctl -u musicrec-helper -u musicrec-server -u musicrec-update -f -n 40 "$@" ;;
+  logs)    exec journalctl -u musicrec-helper -u musicrec-server -u musicrec-ui -u musicrec-update -u musicrec-update-force -f -n 40 "$@" ;;
   recent)  "$PY" - "$@" <<'PY'
 import sqlite3, sys, time, config
 db = sqlite3.connect(config.DATA / "plays.sqlite")

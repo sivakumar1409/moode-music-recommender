@@ -164,13 +164,24 @@ EMB_N="$(as_user "$VENV/bin/python" -c "
 import store
 print(store.open_emb().execute('select count(*) from emb where model=?', ('$MUSICREC_MODEL',)).fetchone()[0])" 2>/dev/null || echo 0)"
 if [ "$NO_SYSTEMD" = 1 ]; then echo "skipped (--no-systemd)"; else
-  for u in server helper update; do
+  for u in server helper update update-force ui; do
     sed -e "s|@USER@|$RUN_USER|g" -e "s|@PROJECT@|$PROJECT|g" "deploy/musicrec-$u.service" > "$SYSTEMD_DIR/musicrec-$u.service"
   done
   cp deploy/musicrec-update.timer "$SYSTEMD_DIR/musicrec-update.timer"
   ln -sf "$PROJECT/bin/musicrec" /usr/local/bin/musicrec
+  # let the control page start/stop the embedder service (exactly these four commands, nothing else)
+  SYSTEMCTL="$(readlink -f "$(command -v systemctl)")"
+  SUDOERS_TMP="$(mktemp)"
+  cat > "$SUDOERS_TMP" <<SUDO
+$RUN_USER ALL=(root) NOPASSWD: $SYSTEMCTL start --no-block musicrec-update.service, $SYSTEMCTL start --no-block musicrec-update-force.service, $SYSTEMCTL stop musicrec-update.service, $SYSTEMCTL stop musicrec-update-force.service
+SUDO
+  if command -v visudo >/dev/null && visudo -cf "$SUDOERS_TMP" >/dev/null; then
+    install -m 440 -o root -g root "$SUDOERS_TMP" /etc/sudoers.d/musicrec-ui
+  else warn "could not install the sudo rule for the control page; it will start the embedder without the service limits"; fi
+  rm -f "$SUDOERS_TMP"
   systemctl daemon-reload
   systemctl enable --now musicrec-server.service
+  systemctl enable --now musicrec-ui.service
   if [ -n "$MPD_HOST" ]; then systemctl enable --now musicrec-helper.service
   else echo "moOde helper not enabled (no moOde address given). Later: edit musicrec.env, then: sudo systemctl enable --now musicrec-helper"; fi
 
@@ -195,6 +206,7 @@ as_user "$VENV/bin/python" check_install.py || warn "some checks failed: see the
 say "Done"
 cat <<EOF
 Everyday commands:   musicrec status | musicrec logs | musicrec recent | musicrec check
+Control page:        http://$(hostname).local:${MUSICREC_UI_PORT:-8780}   (status, start/stop embedding)
 Settings:            $ENV_FILE
 Embeddings so far:   $EMB_N songs
 EOF

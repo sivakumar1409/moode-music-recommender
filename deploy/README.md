@@ -137,3 +137,13 @@ Run a scan right now: `musicrec update`.
 sudo bash uninstall.sh            # removes the services, keeps your data
 sudo bash uninstall.sh --purge    # also removes the Python environment, the model and the settings
 ```
+
+## Control page
+
+`http://<pi>.local:8780` (next to moOde's own page) shows whether the server, the helper and the embedder are
+running, the player's state, how many songs are embedded and waiting, the embedder's log and the last plays.
+Buttons start and stop the embedder by hand ("run even while music plays" ignores the player check) and make
+the server reload its data. It has no password, so anyone on your network can use those buttons; to keep it to
+the Pi itself set `MUSICREC_UI_HOST="127.0.0.1"` in `musicrec.env` and `sudo systemctl restart musicrec-ui`.
+The port is `MUSICREC_UI_PORT`. On the Mac: `source .venv/bin/activate; python webui.py`, then open
+`http://localhost:8780`.

@@ -1,0 +1,17 @@
+[Unit]
+Description=Music recommender: scan and embed now, even while music plays (started by hand)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@PROJECT@
+EnvironmentFile=@PROJECT@/musicrec.env
+Environment=HF_HUB_OFFLINE=1
+Environment=OMP_NUM_THREADS=2
+ExecStart=@PROJECT@/.venv/bin/python update.py --force
+Nice=19
+IOSchedulingClass=idle
+CPUQuota=150%
+MemoryMax=2G
+TimeoutStartSec=24h
