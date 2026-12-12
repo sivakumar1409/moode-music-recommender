@@ -26,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 
 import config
+import eventlog
 import store
 import taste
 from recommender import Recommender
@@ -51,7 +52,12 @@ class State:
         self.index = {}          # NFC(rel_path) of every file copy -> row in the recommender
         self.loaded_at = 0.0
         self.taste = taste.Taste()
+        self.taste_lock = threading.Lock()      # one re-learning at a time, so an older result can never overwrite a newer one
         self.taste_sig, self.taste_at = 0, 0.0
+
+    @property
+    def events(self):
+        return eventlog.get()          # looked up when used, so a test can point the data folder somewhere else
 
     def signature(self):
         return tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in (config.DB_PATH, config.EMB_DB_PATH))
@@ -73,7 +79,8 @@ class State:
             emb.close()
         rec = Recommender(groups)
         try:
-            rec.bias = self.taste.compute(groups.X, groups.artist, groups.title, index)
+            with self.taste_lock:
+                rec.bias = self.taste.compute(groups.X, groups.artist, groups.title, index)
         except Exception as e:                                # learning must never stop recommendations
             log.warning("learning skipped: %s", e)
         with self.lock:
@@ -87,11 +94,13 @@ class State:
             rec, index = self.rec, self.index
         if rec is None:
             return
-        bias = self.taste.compute(rec.g.X, rec.g.artist, rec.g.title, index)
-        with self.lock:
-            if self.rec is rec:
-                rec.bias = bias
-        self.taste_sig, self.taste_at = self.taste.mtime(), time.time()
+        with self.taste_lock:
+            sig = self.taste.mtime()
+            bias = self.taste.compute(rec.g.X, rec.g.artist, rec.g.title, index)
+            with self.lock:
+                if self.rec is rec:
+                    rec.bias = bias
+            self.taste_sig, self.taste_at = sig, time.time()
 
     def learning_info(self):
         return dict(self.taste.info)
@@ -123,7 +132,15 @@ class State:
             except Exception as e:                            # database busy or half-written: try again later
                 log.warning("reload skipped: %s", e)
 
-    def suggest(self, context, k, exclude):
+    def algo_snapshot(self, rec):
+        """The settings a recommendation was made with (stored once, referred to by a short id)."""
+        return {"version": 1, "model": self.model, "songs": len(rec.g), "w_cur": rec.w_cur, "w_sess": rec.w_sess,
+                "artist_window": rec.artist_window, "artist_penalty": rec.artist_penalty,
+                "exclude_recent": rec.exclude_recent, "explore": rec.explore, "max_context": MAX_CONTEXT,
+                "taste": taste.settings()}
+
+    def suggest(self, context, k, exclude, source="api"):
+        explain = []
         with self.lock:
             rec, index = self.rec, self.index
             if rec is None:
@@ -132,13 +149,18 @@ class State:
             if not rows:
                 return 404, {"error": "unknown_context", "message": "none of the context songs are in the library index"}
             skip = [index[nfc(p)] for p in exclude if nfc(p) in index]
-            results = rec.next(rows[-1], rows[:-1], k=k, exclude=skip)
+            results = rec.next(rows[-1], rows[:-1], k=k, exclude=skip, explain=explain)
             g = rec.g
             tracks = [{"rel_path": g.best_path[i], "title": g.title[i], "artist": g.artist[i],
                        "album": g.album[i], "score": round(s, 4)} for i, s in results]
             now = g.title[rows[-1]]
+            cands = [{"rel": g.best_path[c["row"]], **{key: round(v, 4) for key, v in c.items() if key != "row"}}
+                     for c in explain]
+            snapshot = self.algo_snapshot(rec)
         log.info("next after '%s' -> %s", now, ", ".join(f"'{t['title']}'" for t in tracks))
-        return 200, {"tracks": tracks}
+        pick_id = self.events.pick(source, self.events.algo(snapshot), k, list(context[-MAX_CONTEXT:]),
+                                   list(exclude), [t["rel_path"] for t in tracks], cands)
+        return 200, {"tracks": tracks, "pick_id": pick_id}
 
 
 def api_health(state):

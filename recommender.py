@@ -36,28 +36,41 @@ class Recommender:
         return [i for i in range(len(self.g)) if t in " ".join(
             str(x or "") for x in (self.g.title[i], self.g.artist[i], self.g.album[i], self.g.best_path[i])).lower()]
 
-    def next(self, current, recent=(), k=10, exclude=()):
+    def next(self, current, recent=(), k=10, exclude=(), explain=None):
         """current / recent are indices into the group list; `exclude` are indices never to suggest.
-        Returns [(index, score)]."""
+        Returns [(index, score)]. If `explain` is a list, the 20 best candidates are appended to it as dicts with
+        their score split into its parts (for the event log)."""
         X = self.g.X
         history = [*recent, current]
         sim_cur = X @ X[current]
         weights = 0.7 ** np.arange(len(history))[::-1]         # newest song counts most
         centroid = (X[history] * weights[:, None]).sum(0)
         centroid /= np.linalg.norm(centroid) + 1e-9
-        score = self.w_cur * sim_cur + self.w_sess * (X @ centroid) + self.bias
+        sim_sess = X @ centroid
+        score = self.w_cur * sim_cur + self.w_sess * sim_sess + self.bias
+        parts = {"artist": np.zeros(len(score)), "noise": np.zeros(len(score))}
         recent_artists = {self.g.artist[i] for i in history[-self.artist_window:]
                           if (self.g.artist[i] or "").strip().lower() not in NO_ARTIST}
         if recent_artists:
             same = np.array([a in recent_artists for a in self.g.artist])      # placeholders never match
+            parts["artist"] = -self.artist_penalty * same
             score = score - self.artist_penalty * same
         if self.explore:
-            score = score + self.explore * self.rng.gumbel(size=len(score))
+            parts["noise"] = self.explore * self.rng.gumbel(size=len(score))
+            score = score + parts["noise"]
         score[history[-self.exclude_recent:]] = -np.inf
         if len(exclude):
             score[list(exclude)] = -np.inf
         top = np.argpartition(-score, min(k, len(score) - 1))[:k]
         top = top[np.argsort(-score[top])]
+        if explain is not None:
+            n = min(20, len(score) - 1)
+            best = np.argpartition(-score, n)[:n + 1]
+            for i in best[np.argsort(-score[best])][:20]:
+                if np.isfinite(score[i]):
+                    explain.append({"row": int(i), "score": float(score[i]), "cur": float(self.w_cur * sim_cur[i]),
+                                    "sess": float(self.w_sess * sim_sess[i]), "artist": float(parts["artist"][i]),
+                                    "bias": float(self.bias[i]), "noise": float(parts["noise"][i])})
         return [(int(i), float(score[i])) for i in top if np.isfinite(score[i])]
 
     def similar(self, i, k=10):

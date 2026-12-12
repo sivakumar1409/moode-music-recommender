@@ -32,6 +32,7 @@ import urllib.request
 from mpd import CommandError, MPDClient, MPDError
 
 import config
+import eventlog
 import taste
 
 log = logging.getLogger("musicrec.helper")
@@ -104,23 +105,34 @@ def elapsed_duration(st):
 
 
 class PlayLog:
+    """data/plays.sqlite: one row per song played (the learning rules read it). The richer record of everything
+    else is in data/events.sqlite (eventlog.py)."""
+    EXTRA = (("pick_id", "INTEGER"), ("queue_pos", "INTEGER"), ("via", "TEXT"), ("end_reason", "TEXT"),
+             ("pauses", "INTEGER"), ("pause_seconds", "REAL"), ("seeks", "INTEGER"), ("session", "INTEGER"))
+
     def __init__(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, timeout=30, check_same_thread=False)
         self.db.execute("""CREATE TABLE IF NOT EXISTS plays(
             id INTEGER PRIMARY KEY, started REAL, rel_path TEXT, added_by TEXT, prev_rel_path TEXT,
             duration REAL, played REAL, outcome TEXT, hour INTEGER, weekday INTEGER)""")
+        have = {r[1] for r in self.db.execute("PRAGMA table_info(plays)")}
+        for name, kind in self.EXTRA:                      # older logs gain the new columns, keeping their rows
+            if name not in have:
+                self.db.execute(f"ALTER TABLE plays ADD COLUMN {name} {kind}")
         self.db.commit()
 
-    def start(self, rel, added_by, prev):
+    def start(self, rel, added_by, prev, pick_id=None, queue_pos=None, via=None, session=None):
         lt = time.localtime()
-        cur = self.db.execute("INSERT INTO plays(started, rel_path, added_by, prev_rel_path, hour, weekday) "
-                              "VALUES(?,?,?,?,?,?)", (time.time(), rel, added_by, prev, lt.tm_hour, lt.tm_wday))
+        cur = self.db.execute("INSERT INTO plays(started, rel_path, added_by, prev_rel_path, hour, weekday, pick_id, "
+                              "queue_pos, via, session) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                              (time.time(), rel, added_by, prev, lt.tm_hour, lt.tm_wday, pick_id, queue_pos, via, session))
         self.db.commit()
         return cur.lastrowid
 
-    def finish(self, row, played, duration, outcome):
-        self.db.execute("UPDATE plays SET played=?, duration=?, outcome=? WHERE id=?", (played, duration, outcome, row))
+    def finish(self, row, played, duration, outcome, end_reason=None, pauses=0, pause_seconds=0.0, seeks=0):
+        self.db.execute("UPDATE plays SET played=?, duration=?, outcome=?, end_reason=?, pauses=?, pause_seconds=?, "
+                        "seeks=? WHERE id=?", (played, duration, outcome, end_reason, pauses, pause_seconds, seeks, row))
         self.db.commit()
 
 
@@ -134,6 +146,8 @@ class Helper:
         self.suggest, self.on_play, self.nearest = suggest, on_play, nearest
         self.skipped = collections.deque(maxlen=60)        # songs you skipped early this session: never queued again
         self.just_skipped = None
+        self.last_pick = None
+        self.last_end = None
         self.status_text = "starting"
         self.host, self.port, self.password = a.mpd_host, a.mpd_port, a.mpd_password
         self.prefix = (a.mpd_prefix or "").strip("/")
@@ -141,6 +155,12 @@ class Helper:
         self.server = (getattr(a, "server", "") or "").rstrip("/")
         self.ahead, self.poll = a.ahead, a.poll
         self.playlog = PlayLog(config.DATA / "plays.sqlite")
+        self.session, self.last_activity = None, 0.0
+        self.prev = None                                 # the previous status poll, to spot pauses, seeks, changes
+        self.queue_ids = None                            # queue as last seen: song id -> (rel, position)
+        self.started_ids = collections.deque(maxlen=500) # songs that have started playing (consume mode removes them)
+        self.removed_by_us = collections.deque(maxlen=50)
+        self.pick_of = collections.OrderedDict()         # song id -> the pick that chose it
         self.c = None
         self.cur = None                                  # the song being tracked for the play log
         self.history = collections.deque(maxlen=HISTORY) # library songs played recently, oldest first
@@ -148,11 +168,93 @@ class Helper:
         self.retry_after = 0.0
         self.warned = set()
 
+    @property
+    def events(self):
+        return eventlog.get()
+
     def to_rel(self, uri):
         return self.leaf.to_rel(uri) if self.leaf else uri_to_rel(uri, self.prefix)
 
     def to_uri(self, rel):
         return self.leaf.to_uri(rel, self.c) if self.leaf else rel_to_uri(rel, self.prefix)
+
+    # ---- the event log ----------------------------------------------------------------------------------
+    def ev(self, type, now=None, **kw):
+        """Write one event (never raises). A new listening session starts after 30 minutes without activity."""
+        now = now or time.time()
+        if type in ("play_start", "play_end", "pause", "resume", "play", "stop", "seek", "queue_add_user",
+                    "queue_remove_user", "volume", "mode_change") and (self.session is None or now - self.last_activity > 1800):
+            self.session = int(now)
+            self.events.log("session_start", session=self.session, ts=now)
+        if type in ("play_start", "play_end", "pause", "resume", "play", "seek", "queue_add_user", "queue_remove_user"):
+            self.last_activity = now
+        return self.events.log(type, session=self.session, ts=now, **kw)
+
+    def observe(self, st):
+        """Compare this status with the previous one and record what changed: pause/resume/stop, seeks, volume,
+        play modes, and the queue (songs added or removed by you)."""
+        now, prev = time.time(), self.prev
+        state, songid = st.get("state"), st.get("songid")
+        elapsed, duration = elapsed_duration(st)
+        pos = int(st["song"]) if "song" in st else None
+        if prev:
+            if state != prev["state"]:
+                kind = {"pause": "pause", "stop": "stop"}.get(state) or ("resume" if prev["state"] == "pause" else "play")
+                self.ev(kind, now=now, songid=songid, pos=pos, elapsed=elapsed)
+                cur = self.cur if self.cur and self.cur["songid"] == songid else None
+                if cur and state == "pause":
+                    cur["pauses"] += 1
+                    cur["pause_since"] = now
+                elif cur and prev["state"] == "pause" and cur.get("pause_since"):
+                    cur["pause_seconds"] += now - cur.pop("pause_since")
+            elif state == "play" and songid is not None and songid == prev["songid"]:
+                expected = prev["elapsed"] + (now - prev["time"])
+                if abs(elapsed - expected) > max(4.0, 2 * self.poll + 2):
+                    self.ev("seek", now=now, songid=songid, pos=pos, elapsed=elapsed, duration=duration,
+                            frm=round(prev["elapsed"], 1), to=round(elapsed, 1))
+                    if self.cur and self.cur["songid"] == songid:
+                        self.cur["seeks"] += 1
+            for key in ("random", "repeat", "single", "consume"):
+                if st.get(key) != prev["st"].get(key):
+                    self.ev("mode_change", now=now, mode=key, old=prev["st"].get(key), new=st.get(key))
+            if st.get("volume") != prev["st"].get("volume"):
+                self.ev("volume", now=now, old=prev["st"].get("volume"), new=st.get("volume"))
+            if (st.get("playlist"), st.get("playlistlength")) != (prev["st"].get("playlist"), prev["st"].get("playlistlength")):
+                self.diff_queue(now)
+        else:
+            self.ev("mpd_connect", now=now, state=state, queue=int(st.get("playlistlength", 0)))
+            self.diff_queue(now, baseline=True)
+        self.prev = {"state": state, "songid": songid, "elapsed": elapsed, "time": now, "st": dict(st)}
+
+    def diff_queue(self, now, baseline=False):
+        """The queue changed: who added or removed what? Songs we queued and took out ourselves are not 'you'."""
+        try:
+            if int(self.prev["st"].get("playlistlength", 0) if self.prev and not baseline else 0) > 2000:
+                return
+            entries = self.c.playlistinfo()
+        except (CommandError, MPDError, KeyError, ValueError):
+            return
+        new = {str(e["id"]): (self.to_rel(e.get("file")) or e.get("file"), i) for i, e in enumerate(entries) if "id" in e}
+        old, self.queue_ids = self.queue_ids, new
+        if old is None or baseline:
+            return
+        ours = {str(i) for i in self.added_ids}
+        added = [i for i in new if i not in old and i not in ours]
+        gone = [i for i in old if i not in new]
+        if not new and old:
+            return self.ev("queue_clear", now=now, count=len(old), ours=len([i for i in old if i in ours]))
+        if len(added) > 5:
+            self.ev("queue_add_user_bulk", now=now, count=len(added), first=[new[i][0] for i in added[:10]])
+        else:
+            for i in added:
+                self.ev("queue_add_user", now=now, songid=i, rel=new[i][0], pos=new[i][1])
+        for i in gone:
+            if i in set(map(str, self.started_ids)) or i in set(map(str, self.removed_by_us)):
+                continue                                   # played already (consume mode), or we took it out
+            self.ev("queue_remove_user", now=now, songid=i, rel=old[i][0], pos=old[i][1], ours=i in ours)
+        common = [i for i in old if i in new]
+        if [i for i in new if i in old] != common:
+            self.ev("queue_reorder", now=now, count=len(common))
 
     # ---- connection -------------------------------------------------------------------------------------
     def connect(self):
@@ -162,6 +264,7 @@ class Helper:
         if self.password:
             c.password(self.password)
         self.c = c
+        self.prev, self.queue_ids = None, None
         self.status_text = "connected"
         log.info("connected to MPD at %s:%d (library prefix '%s')", self.host, self.port, self.prefix)
 
@@ -179,6 +282,7 @@ class Helper:
 
     # ---- main loop --------------------------------------------------------------------------------------
     def run(self):
+        self.ev("helper_start", prefix=self.prefix, ahead=self.ahead)
         backoff = 2
         while True:
             try:
@@ -188,14 +292,27 @@ class Helper:
                     self.tick()
                     time.sleep(self.poll)
             except (MPDError, OSError) as e:
+                self.ev("mpd_lost", error=str(e))
                 self.status_text = f"waiting for MPD ({e})"
                 log.warning("lost contact with MPD (%s); retrying in %ds", e, backoff)
+                self.disconnect()
+                time.sleep(backoff)
+                backoff = min(backoff * 2, 30)
+            except Exception:                            # a bug must not silently end the helper: log it and start over
+                log.exception("unexpected error; reconnecting in %ds", backoff)
+                self.status_text = "restarting after an error"
                 self.disconnect()
                 time.sleep(backoff)
                 backoff = min(backoff * 2, 30)
 
     def tick(self):
         st = self.c.status()
+        try:
+            self.observe(st)
+        except (MPDError, OSError):
+            raise
+        except Exception:                                # the record must never stop the queue logic
+            log.exception("could not record an event (continuing)")
         state = st.get("state")
         playing = state in ("play", "pause") and st.get("songid") is not None
         self.track_playback(st, playing)
@@ -212,7 +329,19 @@ class Helper:
             c = self.cur
             near_end = c["duration"] > 0 and c["elapsed"] >= c["duration"] - FINISHED_MARGIN
             outcome = "finished" if near_end else ("skipped" if playing else "stopped")
-            self.playlog.finish(c["row"], c["elapsed"], c["duration"], outcome)
+            if c.get("pause_since"):
+                c["pause_seconds"] += time.time() - c.pop("pause_since")
+            new_pos = int(st["song"]) if playing and "song" in st else None
+            reason = ("finished" if outcome == "finished" else "stopped" if outcome == "stopped" else
+                      "skipped_next" if new_pos == c["pos"] + 1 else "skipped_jump")
+            c["end_reason"] = reason
+            self.playlog.finish(c["row"], c["elapsed"], c["duration"], outcome, reason, c["pauses"],
+                                round(c["pause_seconds"], 1), c["seeks"])
+            self.ev("play_end", songid=c["songid"], rel=c["rel"], pos=c["pos"], elapsed=c["elapsed"],
+                    duration=c["duration"], outcome=outcome, end_reason=reason, pauses=c["pauses"],
+                    pause_seconds=round(c["pause_seconds"], 1), seeks=c["seeks"], added_by=c["by"],
+                    pick_id=c["pick_id"], next_pos=new_pos,
+                    early_skip=bool(outcome == "skipped" and taste.is_early_skip(c["elapsed"], c["duration"])))
             if outcome == "skipped" and taste.is_early_skip(c["elapsed"], c["duration"]):
                 self.skipped.append(c["rel"])              # a song you rejected must not steer what comes next
                 self.just_skipped = c["rel"]
@@ -223,6 +352,7 @@ class Helper:
                     self.on_play()
                 except Exception as e:
                     log.warning("learning update failed: %s", e)
+            self.last_end = reason
             self.cur = None
         if playing:
             song = self.c.currentsong()
@@ -232,8 +362,18 @@ class Helper:
                 return
             by = "recommender" if st["songid"] in self.added_ids else "other"
             prev = self.history[-1] if self.history else None
-            row = self.playlog.start(rel, by, prev)
-            self.cur = {"songid": st["songid"], "rel": rel, "row": row, "elapsed": elapsed, "duration": duration}
+            pos = int(st["song"]) if "song" in st else None
+            pick_id = self.pick_of.get(str(st["songid"]))
+            via = "auto" if (self.last_end == "finished" or self.last_end is None) else "user"
+            self.started_ids.append(st["songid"])
+            self.ev("play_start", songid=st["songid"], rel=rel, pos=pos, elapsed=elapsed, duration=duration,
+                    added_by=by, pick_id=pick_id, queue_len=int(st.get("playlistlength", 0)), prev=prev, via=via,
+                    audio=st.get("audio"), bitrate=st.get("bitrate"), volume=st.get("volume"),
+                    modes={k: st.get(k) for k in ("random", "repeat", "single", "consume")})
+            row = self.playlog.start(rel, by, prev, pick_id, pos, via, self.session)
+            self.cur = {"songid": st["songid"], "rel": rel, "row": row, "elapsed": elapsed, "duration": duration,
+                        "pos": pos if pos is not None else -1, "by": by, "pick_id": pick_id, "pauses": 0,
+                        "pause_seconds": 0.0, "seeks": 0}
 
     # ---- keep the queue topped up -----------------------------------------------------------------------
     def ensure_ahead(self, st):
@@ -281,6 +421,8 @@ class Helper:
                 ours[rel] = e["id"]
         for rel in self.nearest(skipped, list(ours))[:2]:
             try:
+                self.removed_by_us.append(ours[rel])
+                self.ev("queue_swap_out", songid=ours[rel], rel=rel, because=skipped)
                 self.c.deleteid(ours[rel])
                 log.info("took out a queued song too like the one you skipped: %s", rel.rsplit("/", 1)[-1])
             except (CommandError, MPDError) as e:
@@ -288,8 +430,9 @@ class Helper:
 
     def ask(self, context, exclude):
         if self.suggest is not None:
-            code, out = self.suggest(context, 1, exclude)
+            code, out = self.suggest(context, 1, exclude, source="helper")
             if code == 200:
+                self.last_pick = out.get("pick_id")
                 return out["tracks"]
             log.warning("recommender said %s: %s", code, out.get("message") or out.get("error"))
             if code == 503:                              # no embeddings yet: do not nag every few seconds
@@ -299,7 +442,9 @@ class Helper:
         req = urllib.request.Request(self.server + "/next", body, {"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=10) as r:
-                return json.load(r)["tracks"]
+                out = json.load(r)
+                self.last_pick = out.get("pick_id")
+                return out["tracks"]
         except urllib.error.HTTPError as e:
             log.warning("recommendation server said %s: %s", e.code, e.read().decode()[:200])
             if e.code == 503:                            # no embeddings yet: do not nag the server every few seconds
@@ -324,9 +469,15 @@ class Helper:
                 songid = added["id"] if isinstance(added, dict) else added   # python-mpd2 returns the id itself
             except CommandError as e:
                 log.error("MPD refused '%s': %s (is MPD_PREFIX right?)", uri, e)
+                self.ev("add_refused", rel=rel, error=str(e), pick_id=self.last_pick)
                 exclude.append(rel)
                 continue
             self.added_ids.append(songid)
+            self.pick_of[str(songid)] = self.last_pick
+            while len(self.pick_of) > 300:
+                self.pick_of.popitem(last=False)
+            self.ev("queue_add", songid=songid, rel=rel, pick_id=self.last_pick, title=tracks[0]["title"],
+                    artist=tracks[0]["artist"], score=tracks[0]["score"])
             log.info("queued: %s - %s", tracks[0]["title"], tracks[0]["artist"])
             return rel
         return None

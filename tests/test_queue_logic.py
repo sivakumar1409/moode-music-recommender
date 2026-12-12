@@ -23,6 +23,10 @@ os.environ["MUSICREC_EMB_DB"] = str(TMP / "emb.sqlite")
 os.environ["MUSICREC_DATA"] = os.environ.get("MUSICREC_DATA", str(TMP))
 
 import config  # noqa: E402
+import eventlog  # noqa: E402
+
+_test_log = eventlog.EventLog(TMP / "events.sqlite")           # the record of this test, not your real one
+eventlog.get = lambda path=None: _test_log
 import moode_helper  # noqa: E402
 import server  # noqa: E402
 import store  # noqa: E402
@@ -39,9 +43,16 @@ class FakeMPD:
         self.queue = []                    # [{"id": "n", "file": uri}]
         self.next_id = 100
         self.pos, self.state, self.elapsed, self.duration, self.random = 0, "stop", 0.0, 200.0, "0"
+        self.version, self.volume, self.repeat = 1, 50, "0"
+
+    def touch(self):
+        """Tell clients the queue changed (MPD's playlist version), as it does when anyone edits the queue."""
+        with self.lock:
+            self.version += 1
 
     def add(self, uri):
         with self.lock:
+            self.version += 1
             self.queue.append({"id": str(self.next_id), "file": uri})
             self.next_id += 1
             return str(self.next_id - 1)
@@ -57,6 +68,7 @@ class FakeMPD:
     def reset(self, uris):
         """Stop playback and replace the whole queue."""
         with self.lock:
+            self.version += 1
             self.state, self.pos, self.elapsed = "stop", 0, 0.0
             self.queue = []
             for u in uris:
@@ -76,8 +88,9 @@ def serve_mpd(mpd):
                 out = []
                 with mpd.lock:
                     if cmd == "status":
-                        out = [("volume", 50), ("random", mpd.random), ("repeat", 0), ("playlistlength", len(mpd.queue)),
-                               ("state", mpd.state)]
+                        out = [("volume", mpd.volume), ("random", mpd.random), ("repeat", mpd.repeat),
+                               ("playlist", mpd.version), ("playlistlength", len(mpd.queue)), ("state", mpd.state),
+                               ("audio", "44100:16:2")]
                         if mpd.state != "stop" and mpd.pos < len(mpd.queue):
                             out += [("song", mpd.pos), ("songid", mpd.queue[mpd.pos]["id"]),
                                     ("elapsed", mpd.elapsed), ("duration", mpd.duration)]
@@ -94,12 +107,14 @@ def serve_mpd(mpd):
                             self.wfile.write(b"ACK [50@0] {addid} No such song\n")
                             continue
                         mpd.queue.append({"id": str(mpd.next_id), "file": args[0]})
+                        mpd.version += 1
                         mpd.next_id += 1
                         out = [("Id", mpd.next_id - 1)]
                     elif cmd == "deleteid":
                         for k, q in enumerate(mpd.queue):
                             if q["id"] == args[0]:
                                 del mpd.queue[k]
+                                mpd.version += 1
                                 if k < mpd.pos:
                                     mpd.pos -= 1
                                 break

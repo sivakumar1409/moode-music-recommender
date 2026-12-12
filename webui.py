@@ -35,6 +35,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import config
+import eventlog
 import store
 
 ROOT = config.ROOT
@@ -233,6 +234,7 @@ def status():
         "embedder": {"running": embedder_running(), "run": run_info(), "log": lines, "log_age": int(time.time() - mtime) if mtime else None,
                      "timer": unit_active("musicrec-update.timer"), "timer_line": " ".join(timer_line.split())},
         "learning": HOOKS["learning"]() if HOOKS["learning"] else None,
+        "data": eventlog.get().counts(),
         "player": player_info(),
         "library": library_counts(),
         "recent": recent_plays(),
@@ -387,6 +389,8 @@ async function refresh(){
    (ln.penalised||[]).forEach(p=>rows.push(row('Pushed down: '+p.title,(p.artist?p.artist+' · ':'')+p.offset)));
    (ln.artists||[]).forEach(a=>rows.push(row('Artist: '+a.artist,(a.offset>0?'+':'')+a.offset)));
    if(ln.favourites)rows.push(row('Favourites boosted',n(ln.favourites)+' songs'))}
+  const dt=s.data;
+  if(dt&&dt.events)rows.push(row('Listening record kept',n(dt.events)+' events · '+n(dt.picks)+' recommendations · '+(dt.bytes/1048576).toFixed(1)+' MB'+(dt.since?' · since '+new Date(dt.since*1000).toLocaleDateString():'')));
   fill('learn',rows)}
  fill('recent',s.recent.length?s.recent.map(r=>row(r.song,r.when+' · '+r.outcome+' · '+r.by)):[row('Nothing played yet','')]);
 }

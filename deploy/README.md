@@ -176,3 +176,13 @@ Everything older than 90 days is ignored. The control page has a Learning card (
 pushed down, a switch to turn learning off and on). To change any number, put it in `data/taste.json` (for example
 `{"song_early_skip": -0.15, "neighbour_skip": 0}`); it is picked up within seconds. The names and defaults are at the top of
 `taste.py`. Songs with no artist tag (or "Unknown artist") are left out of the artist rule; the folder rule covers them.
+
+## Data kept (for tuning later)
+
+The helper records everything it sees from moOde, so algorithms and settings can be changed and replayed offline:
+
+- `data/events.sqlite`: `events` (play_start/play_end with how it ended and who started it, pause, resume, seek, volume, mode changes, every queue add/remove/reorder, yours and the recommender's), `picks` (each recommendation: the context, exclusions, chosen songs and the top 20 candidates with their score parts) and `algo` (the settings in force at the time).
+- `data/plays.sqlite`: one row per song played, with position reached, end reason, pauses, seeks and session.
+- Export with `python export_data.py --out DIR` (events.csv, picks.csv, plays.csv, algo.json); it only reads.
+
+Limits: the helper polls every 2 s, so pauses and seeks are accurate to about 2 s; `played` is the position reached; nothing is recorded while the helper is not running (`helper_start` / `mpd_lost` events mark the gaps). Back up `data/` now and then, because SD cards fail.
