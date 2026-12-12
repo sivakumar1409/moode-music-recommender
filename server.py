@@ -10,8 +10,9 @@ whenever the scheduled embedder has written new ones.
         -> {"tracks": [{"rel_path", "title", "artist", "album", "score"}]}
   POST /reload                     -> force a reload
 
-Listens on 127.0.0.1 by default (the moOde helper runs on the same machine). Settings (environment):
-MUSICREC_HOST, MUSICREC_PORT (8765), MUSICREC_MODEL (clap).
+This file is the API part on its own (for tests and experiments). Day to day, musicrec_app.py runs it together
+with the moOde helper and the control page as ONE program. Listens on 127.0.0.1 by default. Settings (environment):
+MUSICREC_HOST, MUSICREC_PORT (8780), MUSICREC_MODEL (clap).
 """
 import argparse
 import json
@@ -95,7 +96,42 @@ class State:
         return 200, {"tracks": tracks}
 
 
+def api_health(state):
+    with state.lock:
+        n = len(state.rec.g) if state.rec is not None else 0
+        loaded = state.loaded_at
+    return {"ok": n > 0, "songs": n, "model": state.model, "loaded_at": loaded}
+
+
+def api_next(state, body):
+    """POST /next. Returns (http status, json body)."""
+    ctx = body.get("context") or []
+    if not isinstance(ctx, list) or not all(isinstance(x, str) for x in ctx):
+        return 400, {"error": "context must be a list of paths"}
+    try:
+        k = max(1, min(int(body.get("k", 1)), 20))
+    except (TypeError, ValueError):
+        return 400, {"error": "k must be a number"}
+    return state.suggest(ctx, k, body.get("exclude") or [])
+
+
+def api_reload(state):
+    try:
+        return 200, {"reloaded": state.reload(force=True)}
+    except Exception as e:
+        return 500, {"error": str(e)}
+
+
+def read_json(handler):
+    try:
+        length = int(handler.headers.get("Content-Length") or 0)
+        return json.loads(handler.rfile.read(length) or b"{}")
+    except (ValueError, json.JSONDecodeError):
+        return None
+
+
 def make_handler(state):
+    """The API as a small server of its own (the all-in-one program, musicrec_app.py, serves the same routes)."""
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code, body):
             data = json.dumps(body).encode()
@@ -107,31 +143,18 @@ def make_handler(state):
 
         def do_GET(self):
             if self.path == "/health":
-                with state.lock:
-                    n = len(state.rec.g) if state.rec is not None else 0
-                    loaded = state.loaded_at
-                self._send(200, {"ok": n > 0, "songs": n, "model": state.model, "loaded_at": loaded})
+                self._send(200, api_health(state))
             else:
                 self._send(404, {"error": "not_found"})
 
         def do_POST(self):
-            try:
-                length = int(self.headers.get("Content-Length") or 0)
-                body = json.loads(self.rfile.read(length) or b"{}")
-            except (ValueError, json.JSONDecodeError):
+            body = read_json(self)
+            if body is None:
                 return self._send(400, {"error": "bad_json"})
             if self.path == "/next":
-                ctx = body.get("context") or []
-                if not isinstance(ctx, list) or not all(isinstance(x, str) for x in ctx):
-                    return self._send(400, {"error": "context must be a list of paths"})
-                k = max(1, min(int(body.get("k", 1)), 20))
-                code, out = state.suggest(ctx, k, body.get("exclude") or [])
-                self._send(code, out)
+                self._send(*api_next(state, body))
             elif self.path == "/reload":
-                try:
-                    self._send(200, {"reloaded": state.reload(force=True)})
-                except Exception as e:
-                    self._send(500, {"error": str(e)})
+                self._send(*api_reload(state))
             else:
                 self._send(404, {"error": "not_found"})
 
@@ -144,7 +167,7 @@ def make_handler(state):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--host", default=os.environ.get("MUSICREC_HOST", "127.0.0.1"))
-    ap.add_argument("--port", type=int, default=int(os.environ.get("MUSICREC_PORT", "8765")))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("MUSICREC_PORT", "8780")))
     ap.add_argument("--model", default=os.environ.get("MUSICREC_MODEL", "clap"))
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")

@@ -15,13 +15,12 @@ Private repository: add `GITHUB_TOKEN=<token with read access>` (see the comment
 
 # Installing on the NAS Raspberry Pi (Raspberry Pi OS Lite, 64-bit)
 
-Three parts run on that Pi, next to the NAS and qBittorrent:
+Two programs run on that Pi, next to the NAS and qBittorrent:
 
 | Part | Runs | Job |
 |---|---|---|
-| **Embedder** (`update.py`) | every 2 hours, by a timer | Scans the music folder; only if something is new, embeds it. Never while music plays (see below). Lowest priority, with CPU and memory caps. |
-| **Recommendation server** (`server.py`) | always | Keeps the embeddings in memory and answers "what next?" in milliseconds. Reloads by itself when the embedder adds songs. |
-| **moOde helper** (`moode_helper.py`) | always | Watches moOde and keeps the queue topped up (rules below). Logs every play and skip. |
+| **musicrec** (`musicrec_app.py`) | always (one service, one port, 8780) | The recommender (keeps the embeddings in memory, answers "what next?" in milliseconds, reloads by itself when new songs are embedded), the moOde helper (keeps the queue topped up, logs plays and skips) and the control page, all in one process. |
+| **Embedder** (`update.py`) | every 2 hours, by a timer, or by the Start button on the control page | Scans the music folder; only if something is new, embeds it. Never while music plays (see below). Lowest priority, with CPU and memory caps. **Only one embedder ever runs**: a second start, scheduled or manual, is ignored while one is going. |
 
 moOde itself stays a pure music player and is not touched.
 
@@ -75,7 +74,7 @@ first big run on a Pi takes days. Copy `data/` from the Mac as in step 1, or acc
 ```bash
 musicrec check       # PASS / WARN / FAIL for every part, with the fix next to each FAIL
 musicrec status      # services, songs indexed and embedded
-musicrec logs        # live log of all three parts
+musicrec logs        # live log of the program and the embedder
 musicrec recent      # last plays: finished or skipped, and whether the recommender queued them
 ```
 
@@ -93,7 +92,7 @@ The helper checks moOde every 2 seconds. Let *upcoming* be the number of songs q
 - Songs you queue yourself count as upcoming songs: nothing is added while you still have 2 or more queued.
 - It leaves alone radio streams and anything outside your library, and it does nothing while moOde is stopped or in
   MPD *random* mode (the order would be unpredictable).
-- If the server is down or has no embeddings yet, the helper retries quietly; moOde keeps playing normally.
+- If it has no embeddings yet, the helper retries quietly; moOde keeps playing normally.
 
 ## The embedder never competes with your music
 
@@ -114,7 +113,7 @@ On the moOde Pi itself, install with `--mpd-host localhost` so the check talks t
 ## Settings and everyday changes
 
 All settings are in `~/music-recommender/musicrec.env`. After editing:
-`sudo systemctl restart musicrec-server musicrec-helper`.
+`sudo systemctl restart musicrec`.
 `MUSICREC_QUEUE_AHEAD` changes how many songs are kept queued; `MPD_PREFIX` is moOde's folder name for your music.
 To change how often it scans: edit `/etc/systemd/system/musicrec-update.timer`, then `sudo systemctl daemon-reload`.
 Run a scan right now: `musicrec update`.
@@ -123,7 +122,7 @@ Run a scan right now: `musicrec update`.
 
 | What you see | Meaning and fix |
 |---|---|
-| `FAIL moOde finds only 0 of 5 sample songs` | Wrong `MPD_PREFIX`. The check prints the value it thinks is right: put it in `musicrec.env` and restart the helper. |
+| `FAIL moOde finds only 0 of 5 sample songs` | Wrong `MPD_PREFIX`. The check prints the value it thinks is right: put it in `musicrec.env` and restart it (`sudo systemctl restart musicrec`). |
 | `FAIL cannot connect to MPD` | Wrong `MPD_HOST`/`MPD_PORT`, moOde is off, or MPD has a password (`MPD_PASSWORD`). |
 | Helper log says `MPD random mode is on` | Turn random off in moOde; the helper adds nothing while it is on. |
 | `WARN no 'clap' embeddings yet` | Copy `data/` from the Mac (step 1), or run `musicrec update`. |
@@ -140,10 +139,16 @@ sudo bash uninstall.sh --purge    # also removes the Python environment, the mod
 
 ## Control page
 
-`http://<pi>.local:8780` (next to moOde's own page) shows whether the server, the helper and the embedder are
+`http://<pi>.local:8780` (next to moOde's own page) shows whether the program, the helper and the embedder are
 running, the player's state, how many songs are embedded and waiting, the embedder's log and the last plays.
-Buttons start and stop the embedder by hand ("run even while music plays" ignores the player check) and make
-the server reload its data. It has no password, so anyone on your network can use those buttons; to keep it to
-the Pi itself set `MUSICREC_UI_HOST="127.0.0.1"` in `musicrec.env` and `sudo systemctl restart musicrec-ui`.
-The port is `MUSICREC_UI_PORT`. On the Mac: `source .venv/bin/activate; python webui.py`, then open
+
+There is one embedder, shared by the schedule and the page. If the scheduled run is going when you open the page,
+the page shows it (started by "schedule", step, songs done of total, time left) and its Stop button stops it. If you
+start it from the page, a scheduled run that comes due meanwhile is ignored, and the Start button stays disabled until
+it ends. "Run even while music is playing" ignores the player check for that one run. "Reload recommender data" makes
+the program reread the embeddings now.
+
+It has no password, so anyone on your network can start or stop the embedder. To keep it to the Pi itself set
+`MUSICREC_HOST="127.0.0.1"` in `musicrec.env` and `sudo systemctl restart musicrec`. The port is `MUSICREC_PORT`.
+On the Mac: `source .venv/bin/activate; MPD_HOST=moode.local MPD_PREFIX=@leaf python musicrec_app.py`, then open
 `http://localhost:8780`.

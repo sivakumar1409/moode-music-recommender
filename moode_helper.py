@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""moOde helper: always on. Watches the player and keeps the next songs queued.
+"""moOde helper: always on (inside musicrec_app.py, or on its own with this file). Watches the player and keeps the next songs queued.
 
 Rule (the queue is never more than two songs ahead of the one playing):
   * upcoming = songs in the queue after the one that is playing
@@ -11,7 +11,7 @@ Rule (the queue is never more than two songs ahead of the one playing):
 It also records every play to data/plays.sqlite (finished or skipped), which the learning step will use later.
 
 Settings (environment): MPD_HOST, MPD_PORT (6600), MPD_PASSWORD, MPD_PREFIX (see below), MUSICREC_SERVER
-(http://127.0.0.1:8765), MUSICREC_QUEUE_AHEAD (2), MUSICREC_POLL_SECONDS (2).
+(http://127.0.0.1:8780), MUSICREC_QUEUE_AHEAD (2), MUSICREC_POLL_SECONDS (2).
 MPD_PREFIX is the player's name for the library folder: if the library is shown in moOde as NAS/Music/..., it is
 "NAS/Music". A song's player path is MPD_PREFIX + "/" + its path inside the library.
 If the player's folders are laid out differently from this library (for example the player lists albums flat
@@ -124,11 +124,15 @@ class PlayLog:
 
 
 class Helper:
-    def __init__(self, a):
+    def __init__(self, a, suggest=None):
+        """suggest(context, k, exclude) -> (http status, body): ask an in-process recommender directly instead of
+        over HTTP (that is how the all-in-one program, musicrec_app.py, runs it)."""
+        self.suggest = suggest
+        self.status_text = "starting"
         self.host, self.port, self.password = a.mpd_host, a.mpd_port, a.mpd_password
         self.prefix = (a.mpd_prefix or "").strip("/")
         self.leaf = LeafMap() if self.prefix == "@leaf" else None
-        self.server = a.server.rstrip("/")
+        self.server = (getattr(a, "server", "") or "").rstrip("/")
         self.ahead, self.poll = a.ahead, a.poll
         self.playlog = PlayLog(config.DATA / "plays.sqlite")
         self.c = None
@@ -152,6 +156,7 @@ class Helper:
         if self.password:
             c.password(self.password)
         self.c = c
+        self.status_text = "connected"
         log.info("connected to MPD at %s:%d (library prefix '%s')", self.host, self.port, self.prefix)
 
     def disconnect(self):
@@ -177,6 +182,7 @@ class Helper:
                     self.tick()
                     time.sleep(self.poll)
             except (MPDError, OSError) as e:
+                self.status_text = f"waiting for MPD ({e})"
                 log.warning("lost contact with MPD (%s); retrying in %ds", e, backoff)
                 self.disconnect()
                 time.sleep(backoff)
@@ -240,6 +246,14 @@ class Helper:
             context.append(rel)
 
     def ask(self, context, exclude):
+        if self.suggest is not None:
+            code, out = self.suggest(context, 1, exclude)
+            if code == 200:
+                return out["tracks"]
+            log.warning("recommender said %s: %s", code, out.get("message") or out.get("error"))
+            if code == 503:                              # no embeddings yet: do not nag every few seconds
+                self.retry_after = time.time() + 120
+            return []
         body = json.dumps({"context": context, "k": 1, "exclude": exclude}).encode()
         req = urllib.request.Request(self.server + "/next", body, {"Content-Type": "application/json"})
         try:
@@ -277,16 +291,20 @@ class Helper:
         return None
 
 
-def main():
+def add_args(ap, mpd_host_default="localhost"):
     e = os.environ.get
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--mpd-host", default=e("MPD_HOST", "localhost"))
+    ap.add_argument("--mpd-host", default=e("MPD_HOST", mpd_host_default))
     ap.add_argument("--mpd-port", type=int, default=int(e("MPD_PORT", "6600")))
     ap.add_argument("--mpd-password", default=e("MPD_PASSWORD", ""))
     ap.add_argument("--mpd-prefix", default=e("MPD_PREFIX", ""))
-    ap.add_argument("--server", default=e("MUSICREC_SERVER", f"http://127.0.0.1:{e('MUSICREC_PORT', '8765')}"))
+    ap.add_argument("--server", default=e("MUSICREC_SERVER", f"http://127.0.0.1:{e('MUSICREC_PORT', '8780')}"))
     ap.add_argument("--ahead", type=int, default=int(e("MUSICREC_QUEUE_AHEAD", "2")))
     ap.add_argument("--poll", type=float, default=float(e("MUSICREC_POLL_SECONDS", "2")))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_args(ap)
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     Helper(args).run()

@@ -147,15 +147,15 @@ def check_model(quick):
 
 
 def check_server():
-    port = os.environ.get("MUSICREC_PORT", "8765")
+    port = os.environ.get("MUSICREC_PORT", "8780")
     try:
         import json
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as r:
             h = json.load(r)
-        report("PASS" if h.get("ok") else "WARN", f"recommendation server is up ({h.get('songs', 0)} songs loaded)",
+        report("PASS" if h.get("ok") else "WARN", f"the musicrec program is up ({h.get('songs', 0)} songs loaded)",
                None if h.get("ok") else "it has no embeddings yet; it loads them by itself once they exist")
     except Exception:
-        report("WARN", "recommendation server is not answering", "sudo systemctl status musicrec-server")
+        report("WARN", "the musicrec program is not answering", "sudo systemctl status musicrec")
 
 
 def check_mpd():
@@ -184,14 +184,14 @@ def check_mpd():
     else:
         guess = detect_prefix(c, rels)
         report("FAIL", f"moOde finds only {ok} of {len(rels)} sample songs under MPD_PREFIX='{prefix}'",
-               f"it looks like the right value is MPD_PREFIX=\"{guess}\" (edit musicrec.env, then: sudo systemctl restart musicrec-helper)"
+               f"it looks like the right value is MPD_PREFIX=\"{guess}\" (edit musicrec.env, then: sudo systemctl restart musicrec)"
                if guess is not None else "set MPD_PREFIX to the library's folder name as shown in moOde, e.g. NAS/Music")
 
 
 def check_services():
     if not shutil.which("systemctl"):
         return
-    for unit, want in (("musicrec-server", True), ("musicrec-helper", True), ("musicrec-update.timer", False)):
+    for unit, want in (("musicrec", True), ("musicrec-update.timer", False)):
         state = subprocess.run(["systemctl", "is-active", unit], capture_output=True, text=True).stdout.strip()
         report("PASS" if state == "active" else "WARN", f"service {unit}: {state}",
                None if state == "active" else (f"sudo systemctl enable --now {unit}"))

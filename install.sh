@@ -30,9 +30,12 @@ warn() { printf '\033[33mWARNING: %s\033[0m\n' "$*"; }
 die()  { printf '\n\033[31mERROR: %s\033[0m\n(full log: %s)\n' "$*" "$LOG"; exit 1; }
 
 # ---------------------------------------------------------------- settings: existing file < flags < questions
-MUSICREC_MODEL="clap"; MUSICREC_LIBRARY=""; MUSICREC_PORT="8765"; MUSICREC_HOST="127.0.0.1"
+MUSICREC_MODEL="clap"; MUSICREC_LIBRARY=""; MUSICREC_PORT="8780"; MUSICREC_HOST="0.0.0.0"
 MPD_HOST=""; MPD_PORT="6600"; MPD_PASSWORD=""; MPD_PREFIX=""; MUSICREC_QUEUE_AHEAD="2"
 if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
+# settings of an older install (separate server on 8765, local only) -> the all-in-one program's defaults
+[ "$MUSICREC_PORT" != "8765" ] || MUSICREC_PORT="8780"
+[ "$MUSICREC_HOST" != "127.0.0.1" ] || MUSICREC_HOST="0.0.0.0"
 REQS="$PROJECT/requirements-pi.txt"
 YES=0; SKIP_APT=0; SKIP_MODEL=0; NO_SYSTEMD=0; ENABLE_TIMER=0; RUN_USER=""; PREFIX_GIVEN=0
 while [ $# -gt 0 ]; do
@@ -141,7 +144,7 @@ fi
 plain MPD_PREFIX "$MPD_PREFIX"
 umask 077
 cat > "$ENV_FILE" <<EOF
-# Written by install.sh. Edit, then:  sudo systemctl restart musicrec-server musicrec-helper
+# Written by install.sh. Edit, then:  sudo systemctl restart musicrec
 MUSICREC_LIBRARY="$MUSICREC_LIBRARY"
 MUSICREC_MODEL="$MUSICREC_MODEL"
 MUSICREC_DATA="$PROJECT/data"
@@ -164,8 +167,16 @@ EMB_N="$(as_user "$VENV/bin/python" -c "
 import store
 print(store.open_emb().execute('select count(*) from emb where model=?', ('$MUSICREC_MODEL',)).fetchone()[0])" 2>/dev/null || echo 0)"
 if [ "$NO_SYSTEMD" = 1 ]; then echo "skipped (--no-systemd)"; else
-  for u in server helper update update-force ui; do
-    sed -e "s|@USER@|$RUN_USER|g" -e "s|@PROJECT@|$PROJECT|g" "deploy/musicrec-$u.service" > "$SYSTEMD_DIR/musicrec-$u.service"
+  # an older install had three separate services: remove them (the one musicrec.service replaces them all)
+  for old in musicrec-server musicrec-helper musicrec-ui musicrec-update-force; do
+    if [ -f "$SYSTEMD_DIR/$old.service" ]; then
+      systemctl disable --now "$old.service" >/dev/null 2>&1 || true
+      rm -f "$SYSTEMD_DIR/$old.service"
+    fi
+  done
+  rm -f /etc/sudoers.d/musicrec-ui
+  for unit in musicrec musicrec-update; do
+    sed -e "s|@USER@|$RUN_USER|g" -e "s|@PROJECT@|$PROJECT|g" "deploy/$unit.service" > "$SYSTEMD_DIR/$unit.service"
   done
   cp deploy/musicrec-update.timer "$SYSTEMD_DIR/musicrec-update.timer"
   ln -sf "$PROJECT/bin/musicrec" /usr/local/bin/musicrec
@@ -173,17 +184,16 @@ if [ "$NO_SYSTEMD" = 1 ]; then echo "skipped (--no-systemd)"; else
   SYSTEMCTL="$(readlink -f "$(command -v systemctl)")"
   SUDOERS_TMP="$(mktemp)"
   cat > "$SUDOERS_TMP" <<SUDO
-$RUN_USER ALL=(root) NOPASSWD: $SYSTEMCTL start --no-block musicrec-update.service, $SYSTEMCTL start --no-block musicrec-update-force.service, $SYSTEMCTL stop musicrec-update.service, $SYSTEMCTL stop musicrec-update-force.service
+$RUN_USER ALL=(root) NOPASSWD: $SYSTEMCTL start --no-block musicrec-update.service, $SYSTEMCTL stop musicrec-update.service
 SUDO
   if command -v visudo >/dev/null && visudo -cf "$SUDOERS_TMP" >/dev/null; then
-    install -m 440 -o root -g root "$SUDOERS_TMP" /etc/sudoers.d/musicrec-ui
+    install -m 440 -o root -g root "$SUDOERS_TMP" /etc/sudoers.d/musicrec
   else warn "could not install the sudo rule for the control page; it will start the embedder without the service limits"; fi
   rm -f "$SUDOERS_TMP"
   systemctl daemon-reload
-  systemctl enable --now musicrec-server.service
-  systemctl enable --now musicrec-ui.service
-  if [ -n "$MPD_HOST" ]; then systemctl enable --now musicrec-helper.service
-  else echo "moOde helper not enabled (no moOde address given). Later: edit musicrec.env, then: sudo systemctl enable --now musicrec-helper"; fi
+  systemctl enable musicrec.service
+  systemctl restart musicrec.service                   # also picks up changed settings on a re-install
+  [ -n "$MPD_HOST" ] || echo "no moOde address given: the helper is off (recommender and control page still run). Later: set MPD_HOST in musicrec.env, then: sudo systemctl restart musicrec"
 
   # the 2-hourly timer: only switch it on by itself when little is waiting; a first full run on a Pi takes days
   echo "scanning the music folder to see what still needs embedding ..."
@@ -206,7 +216,7 @@ as_user "$VENV/bin/python" check_install.py || warn "some checks failed: see the
 say "Done"
 cat <<EOF
 Everyday commands:   musicrec status | musicrec logs | musicrec recent | musicrec check
-Control page:        http://$(hostname).local:${MUSICREC_UI_PORT:-8780}   (status, start/stop embedding)
+Control page:        http://$(hostname).local:$MUSICREC_PORT   (status, start/stop embedding)
 Settings:            $ENV_FILE
 Embeddings so far:   $EMB_N songs
 EOF

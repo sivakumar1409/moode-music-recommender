@@ -19,11 +19,14 @@ import argparse
 import collections
 import datetime
 import fcntl
+import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import threading
+import time
 
 import config
 import store
@@ -32,6 +35,52 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 POLL_SECONDS = float(os.environ.get("MUSICREC_PLAYING_POLL_SECONDS", "5"))
 SCAN_SCRIPT = os.environ.get("MUSICREC_SCAN_SCRIPT", "scan_library.py")      # overridable for tests
 EMBED_SCRIPT = os.environ.get("MUSICREC_EMBED_SCRIPT", "embed.py")
+
+
+STATE_FILE = config.DATA / "update.state.json"       # what the running update is doing (read by the control page)
+REQUEST_FILE = config.DATA / "update.request"        # written by the control page just before it starts a run
+PROGRESS = re.compile(r"(\d+)/(\d+)\s+([\d.]+) songs/s\s+~?(.*?)\s*left")
+
+
+class RunState:
+    """data/update.state.json: who started this run, in which phase, how far it is. Exists only while it runs."""
+
+    def __init__(self, trigger, force):
+        self.d = {"pid": os.getpid(), "started": time.time(), "trigger": trigger, "force": force, "phase": "starting"}
+        self.write()
+
+    def set(self, **kw):
+        self.d.update(kw)
+        self.write()
+
+    def write(self):
+        try:
+            tmp = STATE_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.d))
+            os.replace(tmp, STATE_FILE)
+        except OSError:
+            pass
+
+    def clear(self):
+        try:
+            STATE_FILE.unlink()
+        except OSError:
+            pass
+
+
+def who_started_it(force_flag):
+    """(trigger, force). The control page leaves a request file; a systemd run is the schedule; else the command line."""
+    trigger, force = None, force_flag
+    try:
+        req = json.loads(REQUEST_FILE.read_text())
+        REQUEST_FILE.unlink()
+        if time.time() - req.get("at", 0) < 120:             # ignore a request left over from long ago
+            trigger, force = req.get("trigger", "control page"), force or bool(req.get("force"))
+    except (OSError, ValueError):
+        pass
+    if trigger is None:
+        trigger = "schedule" if os.environ.get("INVOCATION_ID") else "command line"
+    return trigger, force
 
 
 def log(msg):
@@ -84,7 +133,7 @@ class Playback:
             return None
 
 
-def run_step(cmd, playback):
+def run_step(cmd, playback, state=None):
     """Run one step. With `playback`, a watcher thread stops the step (and everything it started) the moment music
     plays. Returns (exit code, stopped_for_music)."""
     log("run: " + " ".join(cmd))
@@ -100,6 +149,9 @@ def run_step(cmd, playback):
             if line.lstrip().startswith("skip"):
                 log("   " + line.strip())
             elif "songs/s" in line:                               # embed.py prints one of these every 5 songs
+                m = PROGRESS.search(line)
+                if m and state is not None:
+                    state.set(done=int(m.group(1)), total=int(m.group(2)), rate=float(m.group(3)), left=m.group(4))
                 progress[0] += 1
                 if progress[0] % 5 == 0:
                     log("   " + line.strip())
@@ -137,24 +189,35 @@ def main():
     args = ap.parse_args()
 
     config.DATA.mkdir(parents=True, exist_ok=True)
-    lock = open(config.DATA / "update.lock", "w")            # never run two updates at once
+    lock = open(config.DATA / "update.lock", "w")            # ONE update at a time: whoever holds this lock is "the" run
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         log("another update is still running; skipping this one")
         return 0
+    trigger, force = who_started_it(args.force)
+    state = RunState(trigger, force)
+    log(f"update started by: {trigger}" + (" (ignoring the player)" if force else ""))
+    try:
+        return execute(args, state, force)
+    finally:
+        state.clear()
+
+
+def execute(args, state, force):
     try:
         os.nice(19)                                            # children inherit: stay out of the way
     except OSError:
         pass
 
-    playback = None if args.force else Playback()
+    playback = None if force else Playback()
     if playback is not None and not args.dry_run and playback.is_playing():
         log("music is playing: skipping this run; the next scheduled run will try again")
         return 0
 
     py = sys.executable
-    rc, stopped = run_step([py, SCAN_SCRIPT, "--min-age", str(args.min_age)], None if args.dry_run else playback)
+    state.set(phase="scanning")
+    rc, stopped = run_step([py, SCAN_SCRIPT, "--min-age", str(args.min_age)], None if args.dry_run else playback, state)
     if stopped:
         log("music started: scan stopped; the next scheduled run will continue")
         return 0
@@ -169,7 +232,8 @@ def main():
     log(f"{n} songs need embedding with '{args.model}'")
     if args.dry_run:
         return 0
-    rc, stopped = run_step([py, EMBED_SCRIPT, "--model", args.model], playback)
+    state.set(phase="embedding", total=n, done=0)
+    rc, stopped = run_step([py, EMBED_SCRIPT, "--model", args.model], playback, state)
     if stopped:
         left = len(store.pending(store.open_lib(), store.open_emb(), args.model))
         log(f"music started: embedding stopped at once; {left} songs still waiting; "

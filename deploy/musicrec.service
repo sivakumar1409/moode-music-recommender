@@ -1,0 +1,20 @@
+[Unit]
+Description=Music recommender: recommender + moOde helper + control page (always on)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=@USER@
+WorkingDirectory=@PROJECT@
+EnvironmentFile=@PROJECT@/musicrec.env
+Environment=HF_HUB_OFFLINE=1
+ExecStart=@PROJECT@/.venv/bin/python musicrec_app.py
+Restart=always
+RestartSec=5
+Nice=5
+MemoryMax=512M
+# NoNewPrivileges is left off on purpose: the control page uses "sudo systemctl start/stop" for the embedder
+# services, limited by /etc/sudoers.d/musicrec to exactly those four commands.
+
+[Install]
+WantedBy=multi-user.target

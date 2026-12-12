@@ -14,8 +14,8 @@ and, later, what you actually play and skip.
 | `selftest.py` | Checks that need no AI model (audio decoding, fake-embedding end-to-end run). |
 
 | `update.py` | One scheduled job: scan, and embed only if something is new. Skips while music plays and stops at once if music starts. |
-| `server.py` | Always-on recommendation server (answers "what next?" in milliseconds). |
-| `moode_helper.py` | Always-on helper: keeps 2 songs queued in moOde, logs plays and skips to `data/plays.sqlite`. |
+| `musicrec_app.py` | The always-on program: recommender + moOde helper + control page in one process (one port, 8780). |
+| `server.py`, `moode_helper.py`, `webui.py` | The parts `musicrec_app.py` is made of (the recommender, the helper that keeps 2 songs queued and logs plays to `data/plays.sqlite`, the control page). |
 | `check_install.py`, `install.sh`, `uninstall.sh`, `bin/musicrec`, `deploy/` | Installation on the Pi: see `deploy/README.md`. |
 | `tests/` | Tests of the queue rules and moOde checks against a simulated moOde. |
 

@@ -5,15 +5,19 @@ Shows whether the recommendation server, the moOde helper and the embedder are r
 doing, how many songs are embedded and waiting, and the embedder's log. Buttons start and stop the embedder
 by hand, and make the server reload its data.
 
-Settings (environment): MUSICREC_UI_HOST (0.0.0.0), MUSICREC_UI_PORT (8780), plus the usual MUSICREC_PORT, MPD_HOST,
+Day to day this page is served by musicrec_app.py, together with the recommender and the moOde helper. Run on its
+own (python webui.py) it only needs the recommender to be up elsewhere. Settings (environment):
+MUSICREC_UI_HOST (0.0.0.0), MUSICREC_UI_PORT (8781, standalone only), plus the usual MUSICREC_PORT, MPD_HOST,
 MPD_PORT, MPD_PASSWORD, MUSICREC_MODEL.
 
 There is no password: anyone on your network who opens the page can start or stop the embedder, and that is all
 they can do. Set MUSICREC_UI_HOST=127.0.0.1 to keep it to the machine itself.
 
-Starting: on the Pi the embedder is started as the systemd service (so it gets the same low-priority and memory
-limits as the scheduled run). Without systemd, or without the sudo rule install.sh adds, it is started directly.
-Stopping ends the embedder at once; every embedded song was already saved, so the next run carries on.
+There is ONE embedder (update.py) shared by the schedule and this page: whoever starts it first runs, and while it
+runs the page shows it (who started it, how far it is) and can stop it, whichever way it was started. On the Pi
+the Start button runs the same systemd service as the timer (same low-priority and memory limits); without
+systemd, or without the sudo rule install.sh adds, it is started directly. Stopping ends it at once; every
+embedded song was already saved, so the next run carries on.
 """
 import fcntl
 import json
@@ -34,16 +38,18 @@ import config
 import store
 
 ROOT = config.ROOT
-PORT = int(os.environ.get("MUSICREC_UI_PORT", "8780"))
+PORT = int(os.environ.get("MUSICREC_UI_PORT", "8781"))      # only used when this file is run on its own
 HOST = os.environ.get("MUSICREC_UI_HOST", "0.0.0.0")
 MODEL = os.environ.get("MUSICREC_MODEL", "clap")
-REC_URL = f"http://127.0.0.1:{os.environ.get('MUSICREC_PORT', '8765')}"
+REC_URL = f"http://127.0.0.1:{os.environ.get('MUSICREC_PORT', '8780')}"
 SYSTEMCTL = os.path.realpath(shutil.which("systemctl")) if shutil.which("systemctl") else None
 HAVE_SYSTEMD = bool(SYSTEMCTL) and os.path.isdir("/run/systemd/system")
-UNIT, UNIT_FORCE = "musicrec-update.service", "musicrec-update-force.service"
+UNIT = "musicrec-update.service"       # the ONE embedder: the 2-hourly timer and the Start button both run this
 SCRIPTS = ("update.py", "embed.py", "scan_library.py")
 LOG_FILE = config.DATA / "update.log"
 LOCK_FILE = config.DATA / "update.lock"
+STATE_FILE = config.DATA / "update.state.json"
+REQUEST_FILE = config.DATA / "update.request"
 
 _cache = {"at": 0.0, "val": None}
 _cache_lock = threading.Lock()
@@ -65,12 +71,29 @@ def unit_active(name):
 def find_procs(*scripts):
     """[(pid, pgid)] of running python processes whose command line runs one of the scripts."""
     rc, out = run(["ps", "-axo", "pid=,pgid=,command="])
-    pat = re.compile(r"python\S*\s+(\S*/)?(%s)(\s|$)" % "|".join(re.escape(s) for s in scripts))
+    # the command must START with python (so a shell whose command line merely mentions a script is never matched)
+    pat = re.compile(r"^\S*python\S*\s+(?:-\S+\s+)*(?:\S*/)?(?:%s)(?:\s|$)" % "|".join(re.escape(s) for s in scripts))
     found = []
     for line in out.splitlines():
         parts = line.split(None, 2)
         if len(parts) == 3 and pat.search(parts[2]) and int(parts[0]) != os.getpid():
             found.append((int(parts[0]), int(parts[1])))
+    return found
+
+
+def process_tree(root):
+    """[(pid, pgid)] of a process and everything it started (the scan, the embedding, ffmpeg ...)."""
+    rc, out = run(["ps", "-axo", "pid=,ppid=,pgid="])
+    rows = [tuple(map(int, line.split())) for line in out.splitlines() if len(line.split()) == 3]
+    kids, found, todo = {}, [], [root]
+    for pid, ppid, pgid in rows:
+        kids.setdefault(ppid, []).append((pid, pgid))
+    group_of = {pid: pgid for pid, _, pgid in rows}
+    while todo:
+        pid = todo.pop()
+        if pid in group_of:
+            found.append((pid, group_of[pid]))
+        todo += [k for k, _ in kids.get(pid, [])]
     return found
 
 
@@ -87,6 +110,16 @@ def embedder_running():
     except OSError:
         pass
     return False
+
+
+def run_info():
+    """What the running embedder is doing, from the file it keeps while it runs (None when idle or unreadable)."""
+    try:
+        d = json.loads(STATE_FILE.read_text())
+        d["running_for"] = int(time.time() - d["started"])
+        return d
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 def tail(path, lines=30):
@@ -168,6 +201,7 @@ def recent_plays(n=6):
 
 
 def server_info():
+    """How the recommender is doing. musicrec_app.py replaces this with a direct look (HOOKS below)."""
     try:
         with urllib.request.urlopen(REC_URL + "/health", timeout=2) as r:
             h = json.load(r)
@@ -176,18 +210,27 @@ def server_info():
         return {"running": False, "error": str(e)}
 
 
+def helper_info():
+    pids = find_procs("moode_helper.py")
+    running = bool(pids) or unit_active("musicrec-helper.service") == "active"
+    return {"running": running, "ok": running, "detail": "running" if running else "not running"}
+
+
+# musicrec_app.py runs the recommender and the helper inside this same process and plugs in direct versions of
+# these three, so the page needs no HTTP round trip to itself and no process lookup.
+HOOKS = {"server": server_info, "helper": helper_info, "reload": None}
+
+
 def status():
     lines, mtime = tail(LOG_FILE)
     timer_line = ""
     if HAVE_SYSTEMD:
         timer_line = run([SYSTEMCTL, "list-timers", "musicrec-update.timer", "--no-legend", "--no-pager"])[1]
-    helper_pids = find_procs("moode_helper.py")
     return {
         "time": time.strftime("%H:%M:%S"),
-        "server": server_info(),
-        "helper": {"running": bool(helper_pids) or unit_active("musicrec-helper.service") == "active",
-                   "unit": unit_active("musicrec-helper.service")},
-        "embedder": {"running": embedder_running(), "log": lines, "log_age": int(time.time() - mtime) if mtime else None,
+        "server": HOOKS["server"](),
+        "helper": HOOKS["helper"](),
+        "embedder": {"running": embedder_running(), "run": run_info(), "log": lines, "log_age": int(time.time() - mtime) if mtime else None,
                      "timer": unit_active("musicrec-update.timer"), "timer_line": " ".join(timer_line.split())},
         "player": player_info(),
         "library": library_counts(),
@@ -199,29 +242,35 @@ def status():
 
 # ------------------------------------------------------------------------------------------------ actions
 def start_embedding(force):
+    """Start THE embedder (there is only one: a run that is already going, scheduled or manual, blocks a new one)."""
     if embedder_running():
-        return False, "The embedder is already running."
+        info = run_info() or {}
+        return False, f"The embedder is already running (started by {info.get('trigger', 'someone else')}). Only one runs at a time."
+    try:                                                   # tells update.py that this run is manual, and whether to force
+        REQUEST_FILE.write_text(json.dumps({"trigger": "control page", "force": force, "at": time.time()}))
+    except OSError:
+        pass
+    note = " (ignoring the player)" if force else ". It skips itself if music is playing."
     if HAVE_SYSTEMD:
-        unit = UNIT_FORCE if force else UNIT
-        rc, _ = run(["sudo", "-n", SYSTEMCTL, "start", "--no-block", unit], timeout=15)
+        rc, _ = run(["sudo", "-n", SYSTEMCTL, "start", "--no-block", UNIT], timeout=15)
         if rc == 0:
-            log_line(f"started from the control page ({'ignoring the player' if force else 'only while nothing plays'})")
-            return True, "Started. It skips itself if music is playing" + (" (not with 'run anyway')." if force else ".")
+            return True, "Started" + note
     cmd = [sys.executable, "update.py"] + (["--force"] if force else [])
     p = subprocess.Popen(cmd, cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
     threading.Thread(target=p.wait, daemon=True).start()          # collect the exit status, no zombie
-    log_line("started from the control page (directly, without the service limits)")
-    return True, "Started" + ("" if not HAVE_SYSTEMD else " directly, without the service's CPU and memory limits (run install.sh again to fix).")
+    return True, "Started" + note + ("" if not HAVE_SYSTEMD else " (without the service's CPU and memory limits: run install.sh again to fix)")
 
 
 def stop_embedding():
     stopped = False
     if HAVE_SYSTEMD:
-        for unit in (UNIT, UNIT_FORCE):
-            if run([SYSTEMCTL, "is-active", unit])[1] in ("active", "activating"):
-                stopped |= run(["sudo", "-n", SYSTEMCTL, "stop", unit], timeout=30)[0] == 0
+        if run([SYSTEMCTL, "is-active", UNIT])[1] in ("active", "activating"):
+            stopped |= run(["sudo", "-n", SYSTEMCTL, "stop", UNIT], timeout=30)[0] == 0
     procs = find_procs(*SCRIPTS)
+    info = run_info()
+    if info and info.get("pid"):
+        procs += process_tree(int(info["pid"]))        # whatever the run started, whatever those programs are called
     own = os.getpgrp()
     for pid, pgid in procs:
         try:
@@ -233,12 +282,18 @@ def stop_embedding():
         except OSError:
             pass
     if stopped:
+        try:
+            STATE_FILE.unlink()
+        except OSError:
+            pass
         log_line("stopped from the control page; songs already embedded are kept")
         return True, "Stopped. Everything embedded so far is saved."
     return False, "Nothing was running" if not embedder_running() else "Could not stop it (not allowed to)."
 
 
 def reload_server():
+    if HOOKS["reload"]:
+        return HOOKS["reload"]()
     try:
         req = urllib.request.Request(REC_URL + "/reload", b"{}", {"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=30):
@@ -264,6 +319,8 @@ main{max-width:760px;margin:0 auto;padding:18px 14px 40px}h1{font-size:19px;marg
 .mut{color:var(--mut)}button{font:inherit;border:0;border-radius:8px;padding:8px 14px;background:var(--btn);color:var(--btnfg);cursor:pointer}
 button.sec{background:transparent;color:var(--fg);border:1px solid var(--bd)}button:disabled{opacity:.4;cursor:default}
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}label{font-size:13px;color:var(--mut);display:flex;gap:6px;align-items:center}
+
+.bar{height:8px;background:var(--bd);border-radius:4px;overflow:hidden;margin:6px 0}.bar i{display:block;height:100%;width:0;background:var(--ok);transition:width .5s}
 pre{margin:8px 0 0;background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:8px 10px;font:12px/1.4 ui-monospace,Menlo,monospace;max-height:240px;overflow:auto;white-space:pre-wrap;word-break:break-word}
 #msg{min-height:20px;font-size:13px;margin:4px 0;color:var(--mut)}
 </style></head><body><main>
@@ -271,7 +328,7 @@ pre{margin:8px 0 0;background:var(--bg);border:1px solid var(--bd);border-radius
 <div class="card"><h2>Running now</h2><div id="svc"></div></div>
 <div class="card"><h2>Player</h2><div id="player"></div></div>
 <div class="card"><h2>Library</h2><div id="lib"></div></div>
-<div class="card"><h2>Embedder</h2><div id="emb"></div>
+<div class="card"><h2>Embedder</h2><div id="emb"></div><div class="bar" id="barw" hidden><i id="bar"></i></div>
  <div class="btns"><button id="go">Start embedding</button><button id="stop" class="sec">Stop embedding</button>
  <button id="reload" class="sec">Reload recommender data</button></div>
  <label><input type="checkbox" id="force"> Run even while music is playing (and don't stop when a song starts)</label>
@@ -289,8 +346,8 @@ async function refresh(){
  $('t').textContent=s.time;
  const sv=s.server,h=s.helper,em=s.embedder;
  fill('svc',[
-  row('Recommendation server',sv.running?(sv.ok?n(sv.songs)+' songs loaded':'running, no embeddings yet'):'not running',sv.running&&sv.ok?'ok':(sv.running?'warn':'bad')),
-  row('moOde helper',h.running?'running':'not running',h.running?'ok':'bad'),
+  row('Recommender',sv.running?(sv.ok?n(sv.songs)+' songs loaded':'running, no embeddings yet'):'not running',sv.running&&sv.ok?'ok':(sv.running?'warn':'bad')),
+  row('moOde helper',h.detail||(h.running?'running':'not running'),h.ok?'ok':(h.running?'warn':'bad')),
   row('Embedder',em.running?'working now':'idle',em.running?'warn':'ok'),
   row('Scheduled run (every 2 h)',s.systemd?(em.timer==='active'?'on':'off ('+(em.timer||'not installed')+')'):'n/a here',em.timer==='active'?'ok':'warn')]);
  const p=s.player;
@@ -299,6 +356,15 @@ async function refresh(){
  else fill('player',[row('State',p.state,p.state==='play'?'ok':'warn'),row('Song',(p.title||'-')+(p.artist?' · '+p.artist:'')),row('Queue',p.queue+' songs'+(p.position?', playing #'+p.position:''))]);
  const l=s.library;
  fill('lib',l.error?[row('Index',l.error,'bad')]:[row('Songs in the library',n(l.songs)),row('Embedded ('+s.model+')',n(l.embedded)),row('Waiting to be embedded',n(l.waiting),l.waiting?'warn':'ok'),row('Unreadable files skipped',n(l.unreadable))]);
+ const r=em.run;
+ if(em.running){
+  const by=r?r.trigger:'unknown';const mins=r?Math.floor(r.running_for/60):0;
+  const rows=[row('Status','running (started by '+by+(r&&r.force?', ignoring the player':'')+', '+mins+' min ago)','warn')];
+  if(r&&r.phase)rows.push(row('Step',r.phase==='embedding'&&r.total?'embedding '+n(r.done||0)+' of '+n(r.total)+' songs':r.phase));
+  if(r&&r.left)rows.push(row('Estimated time left',r.left+' ('+(r.rate||0).toFixed(1)+' songs/s)'));
+  fill('emb',rows);
+  const pct=r&&r.total?Math.min(100,100*(r.done||0)/r.total):0;$('barw').hidden=!(r&&r.total);$('bar').style.width=pct+'%';
+ }else{fill('emb',[row('Status','idle'+(s.systemd?' · next scheduled run: '+(em.timer==='active'?(em.timer_line||'on'):'timer is off'):''),'ok')]);$('barw').hidden=true}
  $('go').disabled=em.running;$('stop').disabled=!em.running;
  const lg=$('log'),atEnd=lg.scrollTop+lg.clientHeight>=lg.scrollHeight-8;lg.textContent=em.log.join('\n')||'(no log yet)';if(atEnd)lg.scrollTop=lg.scrollHeight;
  fill('recent',s.recent.length?s.recent.map(r=>row(r.song,r.when+' · '+r.outcome+' · '+r.by)):[row('Nothing played yet','')]);
@@ -357,7 +423,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
-    print(f"control page on http://{HOST}:{PORT}", flush=True)
+    print(f"control page on http://{HOST}:{PORT}  (run musicrec_app.py instead for the whole program)", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
