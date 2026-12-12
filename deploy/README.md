@@ -196,3 +196,10 @@ Besides `--library`, the scan looks at every drive that is mounted under `/media
 - **Gone for good:** after `MUSICREC_MISSING_DAYS` (30) a drive's songs, and files deleted from a drive that is still there, are dropped from the index. Embeddings are kept, so a return later costs no embedding time.
 - **moOde names:** `USB/<name>` for USB disks and `NAS/<name>` for shares; with `MPD_PREFIX=@leaf` songs are matched by album folder and file name as usual.
 - **Limits:** a drive that holds your main library folder (for example the NAS share that contains `--library`) is not indexed a second time, so other folders on that same share are not seen; point `--library` at the share's top folder. Switch it off with `--no-auto-drives` or `MUSICREC_AUTO_DRIVES=0`.
+
+## Logs
+
+- `data/logs/musicrec.log`: the recommender, moOde helper and control page, in full detail (every moOde event, each recommendation with its top candidates, what learning changed). `musicrec logs` follows it.
+- `data/update.log`: the scan and embedding runs, every line of their output. `musicrec logs update` follows it.
+- Both rotate every day (`musicrec.log.2026-12-12`, ...) and files older than 7 days are deleted (`MUSICREC_LOG_DAYS`). The console / journal stays at INFO (`MUSICREC_LOG_LEVEL`); the file level is `MUSICREC_LOG_FILE_LEVEL` (DEBUG).
+- The listening record (`data/events.sqlite`, `data/plays.sqlite`) is data, not logs: it is kept, because it is what future tuning learns from.

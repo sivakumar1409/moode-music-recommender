@@ -32,6 +32,7 @@ import urllib.request
 from mpd import CommandError, MPDClient, MPDError
 
 import config
+import logsetup
 import drives
 import eventlog
 import taste
@@ -224,6 +225,7 @@ class Helper:
     def ev(self, type, now=None, **kw):
         """Write one event (never raises). A new listening session starts after 30 minutes without activity."""
         now = now or time.time()
+        log.debug("event %s %s", type, {k: v for k, v in kw.items() if v is not None})
         if type in ("play_start", "play_end", "pause", "resume", "play", "stop", "seek", "queue_add_user",
                     "queue_remove_user", "volume", "mode_change") and (self.session is None or now - self.last_activity > 1800):
             self.session = int(now)
@@ -540,7 +542,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     add_args(ap)
     args = ap.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logsetup.setup("helper")
     Helper(args).run()
 
 

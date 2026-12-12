@@ -27,6 +27,7 @@ import threading
 from http.server import ThreadingHTTPServer
 
 import config
+import logsetup
 import moode_helper
 import server
 import taste
@@ -99,7 +100,7 @@ def main():
     ap.add_argument("--model", default=os.environ.get("MUSICREC_MODEL", "clap"))
     moode_helper.add_args(ap, mpd_host_default="")
     args = ap.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logsetup.setup("musicrec")
     srv, _, _ = build(args)
     log.info("control page and API on http://%s:%d", args.host, args.port)
     try:

@@ -29,6 +29,7 @@ import threading
 import time
 
 import config
+import logsetup
 import store
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -88,6 +89,7 @@ def log(msg):
     print(line, flush=True)
     try:
         config.DATA.mkdir(parents=True, exist_ok=True)
+        logsetup.rotate_by_day(config.DATA / "update.log")           # one file a day, 7 days kept
         with open(config.DATA / "update.log", "a") as f:
             f.write(line + "\n")
     except OSError:
@@ -146,15 +148,12 @@ def run_step(cmd, playback, state=None):
         for line in proc.stdout:
             line = line.rstrip()
             tail.append(line)
-            if line.lstrip().startswith("skip"):
-                log("   " + line.strip())
-            elif "songs/s" in line:                               # embed.py prints one of these every 5 songs
+            if line.strip():
+                log("   " + line.strip())                          # every line, so a problem can be traced afterwards
+            if "songs/s" in line:                                 # embed.py prints one of these every 5 songs
                 m = PROGRESS.search(line)
                 if m and state is not None:
                     state.set(done=int(m.group(1)), total=int(m.group(2)), rate=float(m.group(3)), left=m.group(4))
-                progress[0] += 1
-                if progress[0] % 5 == 0:
-                    log("   " + line.strip())
 
     def watch():
         while not finished.wait(POLL_SECONDS):
@@ -175,8 +174,6 @@ def run_step(cmd, playback, state=None):
     finished.set()
     for t in threads:
         t.join(timeout=5)
-    for line in list(tail)[-6:]:
-        log("   " + line)
     return rc, stopped.is_set()
 
 

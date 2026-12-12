@@ -15,7 +15,12 @@ print("songs in library index:", lc.execute("select count(distinct group_id) fro
 print("songs embedded:        ", ec.execute("select count(*) from emb").fetchone()[0], "(files; one copy per song)")
 PY
            ;;
-  logs)    exec journalctl -u musicrec -u musicrec-update -u musicrec-update-force -f -n 40 "$@" ;;
+  logs)    # the detailed program log (7 days kept, files in data/logs); "musicrec logs update" shows the embedder's log
+           D="$(cd "$(dirname "$0")/.." && pwd)/data"
+           case "$1" in
+             update) exec tail -n 60 -f "$D/update.log" ;;
+             *)      exec tail -n 60 -f "$D/logs/musicrec.log" ;;
+           esac ;;
   recent)  "$PY" - "$@" <<'PY'
 import sqlite3, sys, time, config
 db = sqlite3.connect(config.DATA / "plays.sqlite")

@@ -37,6 +37,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import config
 import drives
 import eventlog
+import logsetup
 import store
 
 ROOT = config.ROOT
@@ -141,6 +142,7 @@ def ro(path):
 
 def log_line(msg):
     try:
+        logsetup.rotate_by_day(LOG_FILE)
         with open(LOG_FILE, "a") as f:
             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {msg}\n")
     except OSError:

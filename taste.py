@@ -26,6 +26,7 @@ What it does (defaults below; override any of them in data/taste.json, picked up
   6  favourites          finished 3+ times and not skipped: +0.02, up to +0.04
 """
 import json
+import logging
 import math
 import os
 import sqlite3
@@ -267,4 +268,8 @@ class Taste:
         worst = np.argsort(bias)[:5]
         info["penalised"] = [{"title": titles[i] or "?", "artist": artists[i] or "", "offset": round(float(bias[i]), 3)}
                              for i in worst if bias[i] <= -0.05 and (early[i] + late[i]) > 0]
+        logging.getLogger("musicrec.taste").debug(
+            "learned from %d plays (early skips %d, late %d, finishes %d); %d songs pushed down, %d lifted; %s",
+            len(rows), counts["early"], counts["late"], counts["fin"], int((bias < -0.01).sum()), int((bias > 0.01).sum()),
+            ", ".join(f"{p['title']} {p['offset']:+.2f}" for p in info["penalised"]) or "no strong penalties")
         return bias

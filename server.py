@@ -26,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 
 import config
+import logsetup
 import drives
 import eventlog
 import store
@@ -173,6 +174,8 @@ class State:
             cands = [{"rel": g.best_path[c["row"]], **{key: round(v, 4) for key, v in c.items() if key != "row"}}
                      for c in explain]
             snapshot = self.algo_snapshot(rec)
+        log.debug("candidates: %s", "; ".join(f"{c['rel'][-40:]} {c['score']:.3f} (cur {c['cur']:.3f} sess {c['sess']:.3f} "
+                  f"artist {c['artist']:.2f} bias {c['bias']:+.3f})" for c in cands[:5]))
         log.info("next after '%s' -> %s", now, ", ".join(f"'{t['title']}'" for t in tracks))
         pick_id = self.events.pick(source, self.events.algo(snapshot), k, list(context[-MAX_CONTEXT:]),
                                    list(exclude), [t["rel_path"] for t in tracks], cands)
@@ -253,7 +256,7 @@ def main():
     ap.add_argument("--port", type=int, default=int(os.environ.get("MUSICREC_PORT", "8780")))
     ap.add_argument("--model", default=os.environ.get("MUSICREC_MODEL", "clap"))
     args = ap.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logsetup.setup("server")
 
     state = State(args.model)
     try:
