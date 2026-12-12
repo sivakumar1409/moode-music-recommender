@@ -14,6 +14,9 @@ Settings (environment): MPD_HOST, MPD_PORT (6600), MPD_PASSWORD, MPD_PREFIX (see
 (http://127.0.0.1:8765), MUSICREC_QUEUE_AHEAD (2), MUSICREC_POLL_SECONDS (2).
 MPD_PREFIX is the player's name for the library folder: if the library is shown in moOde as NAS/Music/..., it is
 "NAS/Music". A song's player path is MPD_PREFIX + "/" + its path inside the library.
+If the player's folders are laid out differently from this library (for example the player lists albums flat
+under NAS/Nas/<album>/<song> while this library nests them), set MPD_PREFIX=@leaf: songs are then matched by
+their album folder name and file name instead of the full path.
 """
 import argparse
 import collections
@@ -22,6 +25,7 @@ import logging
 import os
 import sqlite3
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 
@@ -44,6 +48,43 @@ def uri_to_rel(uri, prefix):
 
 def rel_to_uri(rel, prefix):
     return f"{prefix}/{rel}" if prefix else rel
+
+
+def _leaf_key(path):
+    """(album folder, file name), lower case, so layouts that differ above the album folder still match."""
+    parts = unicodedata.normalize("NFC", path).replace("\\", "/").split("/")
+    return (parts[-2].lower() if len(parts) > 1 else "", parts[-1].lower())
+
+
+class LeafMap:
+    """Match library songs and player songs by (album folder, file name) when the full paths differ."""
+    REFRESH = 600
+
+    def __init__(self):
+        db = sqlite3.connect(f"file:{config.DB_PATH}?mode=ro", uri=True)
+        self.rel_by_key = {}
+        for (rel,) in db.execute("SELECT rel_path FROM tracks ORDER BY rel_path"):
+            self.rel_by_key.setdefault(_leaf_key(rel), rel)
+        db.close()
+        self.uri_by_key, self.loaded = {}, 0.0
+
+    def to_rel(self, uri):
+        return self.rel_by_key.get(_leaf_key(uri)) if uri and "://" not in uri else None
+
+    def to_uri(self, rel, client):
+        key = _leaf_key(rel)
+        if key not in self.uri_by_key and time.time() - self.loaded > self.REFRESH:
+            old, client.timeout = client.timeout, 120
+            try:
+                self.uri_by_key = {}
+                for e in client.listall():
+                    if "file" in e:
+                        self.uri_by_key.setdefault(_leaf_key(e["file"]), e["file"])
+                self.loaded = time.time()
+                log.info("indexed %d songs in the player", len(self.uri_by_key))
+            finally:
+                client.timeout = old
+        return self.uri_by_key.get(key)
 
 
 def num(value, default=0.0):
@@ -86,6 +127,7 @@ class Helper:
     def __init__(self, a):
         self.host, self.port, self.password = a.mpd_host, a.mpd_port, a.mpd_password
         self.prefix = (a.mpd_prefix or "").strip("/")
+        self.leaf = LeafMap() if self.prefix == "@leaf" else None
         self.server = a.server.rstrip("/")
         self.ahead, self.poll = a.ahead, a.poll
         self.playlog = PlayLog(config.DATA / "plays.sqlite")
@@ -95,6 +137,12 @@ class Helper:
         self.added_ids = collections.deque(maxlen=200)   # MPD song ids that WE queued
         self.retry_after = 0.0
         self.warned = set()
+
+    def to_rel(self, uri):
+        return self.leaf.to_rel(uri) if self.leaf else uri_to_rel(uri, self.prefix)
+
+    def to_uri(self, rel):
+        return self.leaf.to_uri(rel, self.c) if self.leaf else rel_to_uri(rel, self.prefix)
 
     # ---- connection -------------------------------------------------------------------------------------
     def connect(self):
@@ -157,7 +205,7 @@ class Helper:
             self.cur = None
         if playing:
             song = self.c.currentsong()
-            rel = uri_to_rel(song.get("file"), self.prefix)
+            rel = self.to_rel(song.get("file"))
             if rel is None:                              # radio or a file outside the library
                 self.cur = None
                 return
@@ -178,7 +226,7 @@ class Helper:
         if need <= 0:
             return
         entries = self.c.playlistinfo(f"{max(0, pos - 15)}:{length}")
-        queue_rels = [r for r in (uri_to_rel(e.get("file"), self.prefix) for e in entries) if r]
+        queue_rels = [r for r in (self.to_rel(e.get("file")) for e in entries) if r]
         if not queue_rels:
             return self.warn_once("foreign", "the playing queue has no library songs (radio or other source); "
                                              "leaving it alone")
@@ -211,7 +259,11 @@ class Helper:
             if not tracks:
                 return None
             rel = tracks[0]["rel_path"]
-            uri = rel_to_uri(rel, self.prefix)
+            uri = self.to_uri(rel)
+            if uri is None:
+                log.warning("the player has no song matching '%s'", rel)
+                exclude.append(rel)
+                continue
             try:
                 added = self.c.addid(uri)
                 songid = added["id"] if isinstance(added, dict) else added   # python-mpd2 returns the id itself
