@@ -8,7 +8,7 @@ curl -fsSL https://raw.githubusercontent.com/sivakumar1409/moode-music-recommend
 ```
 
 It downloads the code into `~/music-recommender`, then runs `install.sh` with the same options.
-Copy `data/` from the Mac first (`rsync -av data/ pi@<pi>:~/music-recommender/data/`; the folder
+Copy `data/` from the Mac first (`rsync -av --ignore-existing data/ pi@<pi>:~/music-recommender/data/`; the folder
 is created by the installer, so run the installer once or `mkdir -p` it first).
 Re-running the same line updates the code and keeps `data/`, the venv and `musicrec.env`.
 Private repository: add `GITHUB_TOKEN=<token with read access>` (see the comments in `bootstrap.sh`).
@@ -203,3 +203,11 @@ Besides `--library`, the scan looks at every drive that is mounted under `/media
 - `data/update.log`: the scan and embedding runs, every line of their output. `musicrec logs update` follows it.
 - Both rotate every day (`musicrec.log.2026-12-12`, ...) and files older than 7 days are deleted (`MUSICREC_LOG_DAYS`). The console / journal stays at INFO (`MUSICREC_LOG_LEVEL`); the file level is `MUSICREC_LOG_FILE_LEVEL` (DEBUG).
 - The listening record (`data/events.sqlite`, `data/plays.sqlite`) is data, not logs: it is kept, because it is what future tuning learns from.
+
+## Your data: download, reinstall, restore
+
+- **Download:** the control page has a "Your data" card with two buttons: listening data (events, plays, settings, plus spreadsheets) and everything (adds the library index and embeddings). From a terminal: `musicrec backup [--all]`. The copies are consistent even while music plays.
+- **Reinstalling keeps it:** the installer never deletes or overwrites `data/`. It reports what it found ("Found existing data ... kept and used") and the program carries on adding to the same databases. The old `musicrec.env` is saved as `musicrec.env.bak`. `uninstall.sh` keeps `data/` too.
+- **Keep it somewhere else:** `--data DIR` puts the data in DIR (for example on a USB disk, which survives an SD-card failure); an existing one there is used.
+- **Restore:** `musicrec restore FILE.zip` (or `sudo bash install.sh --restore FILE.zip`) adds the databases that are missing. A database that already exists is never replaced or merged; to replace one on purpose, move it away yourself first.
+- Copying from your Mac with rsync: use `--ignore-existing`, so nothing already on the Pi is overwritten.

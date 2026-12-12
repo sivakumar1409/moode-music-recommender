@@ -15,6 +15,8 @@ print("songs in library index:", lc.execute("select count(distinct group_id) fro
 print("songs embedded:        ", ec.execute("select count(*) from emb").fetchone()[0], "(files; one copy per song)")
 PY
            ;;
+  backup)  exec "$PY" backup_data.py "$@" ;;      # musicrec backup [--all] [--out FILE.zip]
+  restore) exec "$PY" restore_data.py "$@" ;;     # musicrec restore FILE.zip  (never overwrites existing data)
   logs)    # the detailed program log (7 days kept, files in data/logs); "musicrec logs update" shows the embedder's log
            D="$(cd "$(dirname "$0")/.." && pwd)/data"
            case "$1" in
@@ -36,6 +38,8 @@ PY
 musicrec check [--quick]        verify the installation (packages, model, library, server, moOde)
 musicrec status                 service states and how many songs are embedded
 musicrec logs                   follow the logs (the program and the embedder)
+musicrec backup [--all]         download your data as a zip (listening data; --all adds the index and embeddings)
+musicrec restore FILE.zip       add what a backup holds that is missing here (never overwrites)
 musicrec recent [N]             the last N plays: finished / skipped, and who queued them
 musicrec update [--force]       scan and embed anything new now (skips if music plays; --force ignores that)
 musicrec update --dry-run       only report how many songs are waiting

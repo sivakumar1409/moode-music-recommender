@@ -34,6 +34,19 @@ def dump(db_path, table, out):
     return n
 
 
+def write_algo(events_path, out):
+    algo = {}
+    if events_path.exists():
+        db = sqlite3.connect(f"file:{events_path}?mode=ro", uri=True)
+        try:
+            algo = {i: json.loads(j) for i, j in db.execute("SELECT id, json FROM algo")}
+        except sqlite3.Error:
+            pass
+        db.close()
+    Path(out).write_text(json.dumps(algo, indent=1, ensure_ascii=False))
+    return len(algo)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True, help="folder to write into (created if missing)")
@@ -44,12 +57,8 @@ def main():
     n_ev = dump(events, "events", out / "events.csv")
     n_pk = dump(events, "picks", out / "picks.csv")
     n_pl = dump(config.DATA / "plays.sqlite", "plays", out / "plays.csv")
-    algo = {}
-    if events.exists():
-        db = sqlite3.connect(f"file:{events}?mode=ro", uri=True)
-        algo = {i: json.loads(j) for i, j in db.execute("SELECT id, json FROM algo")}
-    (out / "algo.json").write_text(json.dumps(algo, indent=1, ensure_ascii=False))
-    print(f"wrote {n_ev} events, {n_pk} recommendations, {n_pl} plays and {len(algo)} setting sets to {out}")
+    n_algo = write_algo(events, out / "algo.json")
+    print(f"wrote {n_ev} events, {n_pk} recommendations, {n_pl} plays and {n_algo} setting sets to {out}")
 
 
 if __name__ == "__main__":

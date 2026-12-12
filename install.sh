@@ -10,6 +10,8 @@
 # Options (all optional; you are asked for what is missing):
 #   --library DIR        music folder on THIS machine
 #   --mpd-host HOST      moOde's address (e.g. moode.local)      --mpd-port N (6600)   --mpd-password PW
+#   --data DIR           keep the data (index, embeddings, play log) in DIR instead of <project>/data; an existing one is used
+#   --restore FILE.zip   add the databases from a backup zip that are missing (never overwrites existing data)
 #   --no-auto-drives     only index --library; do not look for other drives (USB disks, NAS shares) that are mounted
 #   --mpd-prefix NAME    the library's folder name inside moOde (e.g. NAS/Music); detected if left empty
 #   --user NAME          Linux user the services run as (default: the user who ran sudo)
@@ -38,6 +40,7 @@ if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
 [ "$MUSICREC_PORT" != "8765" ] || MUSICREC_PORT="8780"
 [ "$MUSICREC_HOST" != "127.0.0.1" ] || MUSICREC_HOST="0.0.0.0"
 REQS="$PROJECT/requirements-pi.txt"
+DATA_DIR=""; RESTORE_ZIP=""
 YES=0; SKIP_APT=0; SKIP_MODEL=0; NO_SYSTEMD=0; ENABLE_TIMER=0; RUN_USER=""; PREFIX_GIVEN=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -53,8 +56,10 @@ while [ $# -gt 0 ]; do
     --skip-apt) SKIP_APT=1; shift ;;
     --skip-model) SKIP_MODEL=1; shift ;;
     --no-systemd) NO_SYSTEMD=1; shift ;;
+    --data) DATA_DIR="$2"; shift 2 ;;
+    --restore) RESTORE_ZIP="$2"; shift 2 ;;
     --no-auto-drives) MUSICREC_AUTO_DRIVES=0; shift ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) die "unknown option: $1 (see: bash install.sh --help)" ;;
   esac
 done
@@ -113,7 +118,8 @@ fi
 
 # ---------------------------------------------------------------- 4. python environment
 say "4/8  Python environment and libraries (PyTorch is large: this can take 10-20 minutes)"
-as_user mkdir -p "$PROJECT/data"
+[ -n "$DATA_DIR" ] || DATA_DIR="$PROJECT/data"
+as_user mkdir -p "$DATA_DIR"
 [ -x "$VENV/bin/python" ] || as_user python3 -m venv "$VENV"
 as_user "$VENV/bin/pip" install --no-cache-dir --upgrade pip wheel
 as_user "$VENV/bin/pip" install --no-cache-dir -r "$REQS"
@@ -132,6 +138,19 @@ PY
 fi
 
 # ---------------------------------------------------------------- 6. settings file
+say "Your data"
+if [ -n "$RESTORE_ZIP" ]; then
+  [ -f "$RESTORE_ZIP" ] || die "backup file not found: $RESTORE_ZIP"
+  as_user env MUSICREC_ENV=/nonexistent MUSICREC_DATA="$DATA_DIR" "$VENV/bin/python" restore_data.py "$RESTORE_ZIP" --into "$DATA_DIR" || warn "the backup could not be fully restored"
+fi
+EXISTING="$(as_user env MUSICREC_ENV=/nonexistent MUSICREC_DATA="$DATA_DIR" "$VENV/bin/python" restore_data.py --report --into "$DATA_DIR" 2>/dev/null || true)"
+if [ -n "$EXISTING" ] && ! echo "$EXISTING" | grep -q "no data yet"; then
+  echo "Found existing data in $DATA_DIR: it is kept and used, and new plays and songs are added to it:"
+  echo "$EXISTING" | sed 's/^/   /'
+else
+  echo "No existing data in $DATA_DIR (a fresh start)."
+fi
+
 say "6/8  Writing $ENV_FILE"
 if [ -n "$MPD_HOST" ] && [ "$PREFIX_GIVEN" = 0 ] && [ -z "$MPD_PREFIX" ]; then
   echo "looking for the folder name moOde uses for your music ..."
@@ -144,12 +163,13 @@ if [ -n "$MPD_HOST" ] && [ "$PREFIX_GIVEN" = 0 ] && [ -z "$MPD_PREFIX" ]; then
   esac
 fi
 plain MPD_PREFIX "$MPD_PREFIX"
+[ ! -f "$ENV_FILE" ] || cp -p "$ENV_FILE" "$ENV_FILE.bak"          # keep the previous settings file
 umask 077
 cat > "$ENV_FILE" <<EOF
 # Written by install.sh. Edit, then:  sudo systemctl restart musicrec
 MUSICREC_LIBRARY="$MUSICREC_LIBRARY"
 MUSICREC_MODEL="$MUSICREC_MODEL"
-MUSICREC_DATA="$PROJECT/data"
+MUSICREC_DATA="$DATA_DIR"
 HF_HOME="$HF_DIR"
 MUSICREC_HOST="$MUSICREC_HOST"
 MUSICREC_PORT="$MUSICREC_PORT"
@@ -218,6 +238,7 @@ as_user "$VENV/bin/python" check_install.py || warn "some checks failed: see the
 
 say "Done"
 cat <<EOF
+Your data:           $DATA_DIR  (kept on reinstall; download it from the control page, or: musicrec backup)
 Everyday commands:   musicrec status | musicrec logs | musicrec recent | musicrec check
 Control page:        http://$(hostname).local:$MUSICREC_PORT   (status, start/stop embedding)
 Settings:            $ENV_FILE
@@ -226,5 +247,6 @@ EOF
 if [ "${EMB_N:-0}" -eq 0 ]; then
   echo
   echo "No embeddings yet. Copy data/ from your Mac now (the server picks it up within a minute):"
-  echo "   rsync -av data/ $RUN_USER@$(hostname).local:$PROJECT/data/"
+  echo "   rsync -av --ignore-existing data/ $RUN_USER@$(hostname).local:$DATA_DIR/"
+  echo "(--ignore-existing: anything already on the Pi is never overwritten)"
 fi

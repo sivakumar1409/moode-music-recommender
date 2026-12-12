@@ -31,9 +31,11 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import backup_data
 import config
 import drives
 import eventlog
@@ -250,6 +252,7 @@ def status():
         "learning": HOOKS["learning"]() if HOOKS["learning"] else None,
         "data": eventlog.get().counts(),
         "drives": drive_info(),
+        "download": {"listening": sum(backup_data.sizes().values()), "all": sum(backup_data.sizes(True).values())},
         "player": player_info(),
         "library": library_counts(),
         "recent": recent_plays(),
@@ -354,6 +357,9 @@ pre{margin:8px 0 0;background:var(--bg);border:1px solid var(--bd);border-radius
 <div class="card"><h2>Player</h2><div id="player"></div></div>
 <div class="card"><h2>Library</h2><div id="lib"></div></div>
 <div class="card"><h2>Drives</h2><div id="drv"></div></div>
+<div class="card"><h2>Your data</h2><div id="dat"></div>
+ <div class="btns"><button id="dl1" class="sec">Download listening data (.zip)</button><button id="dl2" class="sec">Download everything (.zip)</button></div>
+ <div style="opacity:.7;font-size:.85em;margin-top:8px">Listening data: every play, skip and recommendation (databases and spreadsheets). Everything adds the library index and the embeddings. Nothing is ever overwritten when the program is reinstalled.</div></div>
 <div class="card"><h2>Embedder</h2><div id="emb"></div><div class="bar" id="barw" hidden><i id="bar"></i></div>
  <div class="btns"><button id="go">Start embedding</button><button id="stop" class="sec">Stop embedding</button>
  <button id="reload" class="sec">Reload recommender data</button></div>
@@ -397,6 +403,8 @@ async function refresh(){
  const lg=$('log'),atEnd=lg.scrollTop+lg.clientHeight>=lg.scrollHeight-8;lg.textContent=em.log.join('\n')||'(no log yet)';if(atEnd)lg.scrollTop=lg.scrollHeight;
  const dv=s.drives||[];
  fill('drv',dv.length?dv.map(d=>row(d.id+' ('+d.kind+')',(d.online?'online':'away since '+new Date(d.missing_since*1000).toLocaleDateString())+' · '+d.files+' files',d.online?'ok':'warn')):[row('Drives','only the main library so far')]);
+ const mb=b=>(b/1e6).toFixed(1)+' MB';
+ if(s.download){fill('dat',[row('Listening data',mb(s.download.listening)),row('Everything',mb(s.download.all))]);$('dl1').textContent='Download listening data ('+mb(s.download.listening)+')';$('dl2').textContent='Download everything ('+mb(s.download.all)+')'}
  const ln=s.learning;
  if(!ln){fill('learn',[row('Learning','not available here')]);$('lt').hidden=true}
  else{$('lt').hidden=false;$('lt').textContent=ln.enabled?'Turn learning off':'Turn learning on';window.learningOn=ln.enabled;
@@ -419,6 +427,7 @@ async function act(path,body){$('msg').textContent='…';
 $('go').onclick=()=>act('/api/embed/start',{force:$('force').checked});
 $('stop').onclick=()=>act('/api/embed/stop');
 $('reload').onclick=()=>act('/api/reload');
+$('dl1').onclick=()=>{location.href='/api/download?what=listening'};$('dl2').onclick=()=>{location.href='/api/download?what=all'};
 $('lt').onclick=()=>act('/api/learning',{enabled:!window.learningOn});
 refresh();setInterval(refresh,3000);
 </script></body></html>
@@ -438,7 +447,45 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _download(self, what):
+        """The collected data as one zip (consistent copies, made while the program keeps running)."""
+        folder = config.DATA / ".download"
+        folder.mkdir(parents=True, exist_ok=True)
+        name = f"musicrec-{what}-{time.strftime('%Y-%m-%d')}.zip"
+        tmp = folder / f"{os.getpid()}-{threading.get_ident()}-{name}"
+        try:
+            backup_data.make_zip(tmp, everything=(what == "all"))
+            size = tmp.stat().st_size
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(size))
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            self.end_headers()
+            with open(tmp, "rb") as f:
+                while True:
+                    chunk = f.read(1 << 20)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionError):
+            pass                                                  # the browser stopped the download
+        except Exception as e:
+            log_line(f"download failed: {e}")
+            try:
+                self._send(500, {"message": f"could not make the download: {e}"})
+            except OSError:
+                pass
+        finally:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
     def do_GET(self):
+        url = urllib.parse.urlparse(self.path)
+        if url.path == "/api/download":
+            what = urllib.parse.parse_qs(url.query).get("what", ["listening"])[0]
+            return self._download("all" if what == "all" else "listening")
         if self.path in ("/", "/index.html"):
             return self._send(200, PAGE, "text/html")
         if self.path == "/api/status":
