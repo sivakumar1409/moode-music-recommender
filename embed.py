@@ -22,6 +22,7 @@ import numpy as np
 
 import audio
 import config
+import drives
 import store
 
 
@@ -108,7 +109,8 @@ def main():
         return
 
     from pathlib import Path
-    root = Path(args.root)
+    roots = drives.load_roots(lib)                             # every drive we index; "" is the main library
+    roots[""] = Path(args.root)
     t0 = time.time()
     embedder = Embedder(args.model)
     emb.execute("INSERT OR REPLACE INTO models VALUES(?,?)", (args.model, json.dumps(embedder.info)))
@@ -117,7 +119,7 @@ def main():
     def decode(item):
         gid, rel, dur = item
         try:
-            return item, audio.load_windows(root / rel, dur, embedder.sr), None
+            return item, audio.load_windows(drives.resolve(rel, roots), dur, embedder.sr), None
         except Exception as e:  # unreadable file: skip it, keep going
             return item, None, str(e)
 

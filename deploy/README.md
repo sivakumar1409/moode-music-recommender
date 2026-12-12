@@ -186,3 +186,13 @@ The helper records everything it sees from moOde, so algorithms and settings can
 - Export with `python export_data.py --out DIR` (events.csv, picks.csv, plays.csv, algo.json); it only reads.
 
 Limits: the helper polls every 2 s, so pauses and seeks are accurate to about 2 s; `played` is the position reached; nothing is recorded while the helper is not running (`helper_start` / `mpd_lost` events mark the gaps). Back up `data/` now and then, because SD cards fail.
+
+## More than one drive
+
+Besides `--library`, the scan looks at every drive that is mounted under `/media` (USB disks) and `/mnt/NAS` or `/mnt` (shares) and indexes any that holds music. Songs on those drives are named `@<drive folder name>/<path>` in the index and the play log; the main library keeps plain names, so nothing already recorded changes.
+
+- **Away:** the control page (Drives card) and the recommender notice an unplugged drive within about 30 seconds. Its songs are skipped (a song that also exists on another drive is played from that copy), queued songs from it are not added, and nothing is deleted. A share that is down usually leaves an empty folder: that is treated as "away", never as "everything deleted".
+- **Back:** songs return at once, with no re-embedding and with their history.
+- **Gone for good:** after `MUSICREC_MISSING_DAYS` (30) a drive's songs, and files deleted from a drive that is still there, are dropped from the index. Embeddings are kept, so a return later costs no embedding time.
+- **moOde names:** `USB/<name>` for USB disks and `NAS/<name>` for shares; with `MPD_PREFIX=@leaf` songs are matched by album folder and file name as usual.
+- **Limits:** a drive that holds your main library folder (for example the NAS share that contains `--library`) is not indexed a second time, so other folders on that same share are not seen; point `--library` at the share's top folder. Switch it off with `--no-auto-drives` or `MUSICREC_AUTO_DRIVES=0`.

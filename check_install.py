@@ -36,7 +36,7 @@ def sample_rels(n=5, best_only=True):
     """A few songs from the index (or, if there is no index yet, straight from the library folder)."""
     import store
     conn = store.open_lib()
-    rows = [r[0] for r in conn.execute("SELECT rel_path FROM tracks" + (" WHERE is_best=1" if best_only else ""))]
+    rows = [r[0] for r in conn.execute("SELECT rel_path FROM tracks WHERE rel_path NOT LIKE '@%'" + (" AND is_best=1" if best_only else ""))]
     if rows:
         return random.Random(5).sample(rows, min(n, len(rows)))
     out = []

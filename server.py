@@ -26,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 
 import config
+import drives
 import eventlog
 import store
 import taste
@@ -54,6 +55,7 @@ class State:
         self.taste = taste.Taste()
         self.taste_lock = threading.Lock()      # one re-learning at a time, so an older result can never overwrite a newer one
         self.taste_sig, self.taste_at = 0, 0.0
+        self.offline = None         # ids of drives that are away right now
 
     @property
     def events(self):
@@ -118,6 +120,19 @@ class State:
             near = set(np.argpartition(-sim, min(k, len(sim) - 1))[:k].tolist())
             return [c for c in candidates if index.get(nfc(c)) in near]
 
+    def check_drives(self):
+        """A drive unplugged (or plugged back in) is noticed within about 30 s, without waiting for the next scan:
+        the index records it, and the next reload leaves that drive's songs out (or takes them back)."""
+        conn = store.open_lib()
+        try:
+            off = drives.refresh_status(conn, config.DEFAULT_LIBRARY if config.DEFAULT_LIBRARY.is_dir() else None)
+        finally:
+            conn.close()
+        if off != self.offline:
+            if self.offline is not None:
+                log.info("drives away: %s", ", ".join(sorted(o or "main library" for o in off)) or "none")
+            self.offline = off
+
     def watch(self):
         tick = 0
         while True:
@@ -126,6 +141,7 @@ class State:
             try:
                 if tick >= RELOAD_CHECK_SECONDS:
                     tick = 0
+                    self.check_drives()
                     self.reload()
                 if self.taste.mtime() != self.taste_sig or time.time() - self.taste_at > TASTE_REFRESH_SECONDS:
                     self.refresh_taste()

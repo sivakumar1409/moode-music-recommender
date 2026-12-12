@@ -10,6 +10,7 @@
 # Options (all optional; you are asked for what is missing):
 #   --library DIR        music folder on THIS machine
 #   --mpd-host HOST      moOde's address (e.g. moode.local)      --mpd-port N (6600)   --mpd-password PW
+#   --no-auto-drives     only index --library; do not look for other drives (USB disks, NAS shares) that are mounted
 #   --mpd-prefix NAME    the library's folder name inside moOde (e.g. NAS/Music); detected if left empty
 #   --user NAME          Linux user the services run as (default: the user who ran sudo)
 #   --yes                never ask questions, use defaults
@@ -30,7 +31,7 @@ warn() { printf '\033[33mWARNING: %s\033[0m\n' "$*"; }
 die()  { printf '\n\033[31mERROR: %s\033[0m\n(full log: %s)\n' "$*" "$LOG"; exit 1; }
 
 # ---------------------------------------------------------------- settings: existing file < flags < questions
-MUSICREC_MODEL="clap"; MUSICREC_LIBRARY=""; MUSICREC_PORT="8780"; MUSICREC_HOST="0.0.0.0"
+MUSICREC_AUTO_DRIVES="1"; MUSICREC_MODEL="clap"; MUSICREC_LIBRARY=""; MUSICREC_PORT="8780"; MUSICREC_HOST="0.0.0.0"
 MPD_HOST=""; MPD_PORT="6600"; MPD_PASSWORD=""; MPD_PREFIX=""; MUSICREC_QUEUE_AHEAD="2"
 if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
 # settings of an older install (separate server on 8765, local only) -> the all-in-one program's defaults
@@ -52,6 +53,7 @@ while [ $# -gt 0 ]; do
     --skip-apt) SKIP_APT=1; shift ;;
     --skip-model) SKIP_MODEL=1; shift ;;
     --no-systemd) NO_SYSTEMD=1; shift ;;
+    --no-auto-drives) MUSICREC_AUTO_DRIVES=0; shift ;;
     -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) die "unknown option: $1 (see: bash install.sh --help)" ;;
   esac
@@ -156,6 +158,7 @@ MPD_PORT="$MPD_PORT"
 MPD_PASSWORD="$MPD_PASSWORD"
 MPD_PREFIX="$MPD_PREFIX"
 MUSICREC_QUEUE_AHEAD="$MUSICREC_QUEUE_AHEAD"
+MUSICREC_AUTO_DRIVES="$MUSICREC_AUTO_DRIVES"
 EOF
 chown "$RUN_USER" "$ENV_FILE" 2>/dev/null || true
 umask 022

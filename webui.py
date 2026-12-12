@@ -35,6 +35,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import config
+import drives
 import eventlog
 import store
 
@@ -169,6 +170,17 @@ def library_counts():
     return val
 
 
+def drive_info():
+    try:
+        lib = ro(config.DB_PATH)
+        try:
+            return drives.overview(lib)
+        finally:
+            lib.close()
+    except Exception:
+        return []
+
+
 def player_info():
     host = os.environ.get("MPD_HOST", "").strip()
     if not host:
@@ -235,6 +247,7 @@ def status():
                      "timer": unit_active("musicrec-update.timer"), "timer_line": " ".join(timer_line.split())},
         "learning": HOOKS["learning"]() if HOOKS["learning"] else None,
         "data": eventlog.get().counts(),
+        "drives": drive_info(),
         "player": player_info(),
         "library": library_counts(),
         "recent": recent_plays(),
@@ -338,6 +351,7 @@ pre{margin:8px 0 0;background:var(--bg);border:1px solid var(--bd);border-radius
 <div class="card"><h2>Running now</h2><div id="svc"></div></div>
 <div class="card"><h2>Player</h2><div id="player"></div></div>
 <div class="card"><h2>Library</h2><div id="lib"></div></div>
+<div class="card"><h2>Drives</h2><div id="drv"></div></div>
 <div class="card"><h2>Embedder</h2><div id="emb"></div><div class="bar" id="barw" hidden><i id="bar"></i></div>
  <div class="btns"><button id="go">Start embedding</button><button id="stop" class="sec">Stop embedding</button>
  <button id="reload" class="sec">Reload recommender data</button></div>
@@ -379,6 +393,8 @@ async function refresh(){
  }else{fill('emb',[row('Status','idle'+(s.systemd?' · next scheduled run: '+(em.timer==='active'?(em.timer_line||'on'):'timer is off'):''),'ok')]);$('barw').hidden=true}
  $('go').disabled=em.running;$('stop').disabled=!em.running;
  const lg=$('log'),atEnd=lg.scrollTop+lg.clientHeight>=lg.scrollHeight-8;lg.textContent=em.log.join('\n')||'(no log yet)';if(atEnd)lg.scrollTop=lg.scrollHeight;
+ const dv=s.drives||[];
+ fill('drv',dv.length?dv.map(d=>row(d.id+' ('+d.kind+')',(d.online?'online':'away since '+new Date(d.missing_since*1000).toLocaleDateString())+' · '+d.files+' files',d.online?'ok':'warn')):[row('Drives','only the main library so far')]);
  const ln=s.learning;
  if(!ln){fill('learn',[row('Learning','not available here')]);$('lt').hidden=true}
  else{$('lt').hidden=false;$('lt').textContent=ln.enabled?'Turn learning off':'Turn learning on';window.learningOn=ln.enabled;

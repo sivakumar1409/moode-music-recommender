@@ -14,6 +14,7 @@ and, later, what you actually play and skip.
 | `selftest.py` | Checks that need no AI model (audio decoding, fake-embedding end-to-end run). |
 
 | `update.py` | One scheduled job: scan, and embed only if something is new. Skips while music plays and stops at once if music starts. |
+| `drives.py` | Finds other mounted drives (USB disks, NAS shares), tracks which are online, and names their songs `@drive/path`. |
 | `eventlog.py` | Full listening record in `data/events.sqlite`: every play, skip, pause, seek, queue change, and each recommendation with its top-20 candidates and score parts. |
 | `export_data.py` | `python export_data.py --out DIR` writes the record as CSV/JSON for offline replay and tuning. |
 | `taste.py` | Learns from `data/plays.sqlite` (skips, finished songs, artists, album folders, time of day) and nudges the scores. |

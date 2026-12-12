@@ -32,6 +32,7 @@ import urllib.request
 from mpd import CommandError, MPDClient, MPDError
 
 import config
+import drives
 import eventlog
 import taste
 
@@ -56,6 +57,40 @@ def _leaf_key(path):
     """(album folder, file name), lower case, so layouts that differ above the album folder still match."""
     parts = unicodedata.normalize("NFC", path).replace("\\", "/").split("/")
     return (parts[-2].lower() if len(parts) > 1 else "", parts[-1].lower())
+
+
+class DriveNames:
+    """moOde's names for the extra drives: a USB drive 'MYUSB' is USB/MYUSB/..., a NAS share is NAS/<name>/...
+    Song names in our index are '@MYUSB/...'. The list of drives comes from the library index and is re-read often."""
+    REFRESH = 60
+
+    def __init__(self):
+        self.kinds, self.loaded = {}, 0.0
+
+    def _load(self):
+        if time.time() - self.loaded < self.REFRESH:
+            return
+        self.loaded = time.time()
+        try:
+            db = sqlite3.connect(f"file:{config.DB_PATH}?mode=ro", uri=True, timeout=5)
+            self.kinds = {rid: kind for rid, kind in db.execute("SELECT id, kind FROM roots WHERE id != ''")}
+            db.close()
+        except sqlite3.Error:
+            pass
+
+    def to_rel(self, uri):
+        self._load()
+        parts = (uri or "").split("/", 2)
+        want = {"USB": "usb", "NAS": "nas"}.get(parts[0])
+        if len(parts) == 3 and want and self.kinds.get(parts[1]) == want:
+            return f"@{parts[1]}/{parts[2]}"
+        return None
+
+    def to_uri(self, rel):
+        self._load()
+        rid, inner = drives.split_rel(rel)
+        prefix = drives.player_prefix(rid, self.kinds) if rid else None
+        return f"{prefix}/{inner}" if prefix else None
 
 
 class LeafMap:
@@ -152,6 +187,7 @@ class Helper:
         self.host, self.port, self.password = a.mpd_host, a.mpd_port, a.mpd_password
         self.prefix = (a.mpd_prefix or "").strip("/")
         self.leaf = LeafMap() if self.prefix == "@leaf" else None
+        self.drive_names = DriveNames()
         self.server = (getattr(a, "server", "") or "").rstrip("/")
         self.ahead, self.poll = a.ahead, a.poll
         self.playlog = PlayLog(config.DATA / "plays.sqlite")
@@ -173,10 +209,16 @@ class Helper:
         return eventlog.get()
 
     def to_rel(self, uri):
-        return self.leaf.to_rel(uri) if self.leaf else uri_to_rel(uri, self.prefix)
+        if self.leaf:
+            return self.leaf.to_rel(uri)
+        return self.drive_names.to_rel(uri) or uri_to_rel(uri, self.prefix)
 
     def to_uri(self, rel):
-        return self.leaf.to_uri(rel, self.c) if self.leaf else rel_to_uri(rel, self.prefix)
+        if self.leaf:
+            return self.leaf.to_uri(rel, self.c)
+        if drives.root_of(rel):
+            return self.drive_names.to_uri(rel)
+        return rel_to_uri(rel, self.prefix)
 
     # ---- the event log ----------------------------------------------------------------------------------
     def ev(self, type, now=None, **kw):

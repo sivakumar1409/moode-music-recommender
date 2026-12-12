@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import config
+import drives
 import store
 
 try:
@@ -55,7 +56,7 @@ def ffprobe_info(path):
 
 
 def read_one(args):
-    root, rel = args
+    root, rel, db_rel = args          # rel = path inside the drive; db_rel = the song's name in the index
     path = root / rel
     st = path.stat()
     duration, tags = 0.0, {}
@@ -74,11 +75,11 @@ def read_one(args):
     stem = Path(rel).stem
     title = first(tags.get("title")) or stem
     return dict(
-        rel_path=str(rel), fmt=path.suffix.lower().lstrip("."), size=st.st_size, mtime=st.st_mtime,
+        rel_path=db_rel, fmt=path.suffix.lower().lstrip("."), size=st.st_size, mtime=st.st_mtime,
         duration=duration, title=title, artist=first(tags.get("artist")) or first(tags.get("albumartist")),
         album=first(tags.get("album")) or Path(rel).parent.name, genre=first(tags.get("genre")),
         year=first(tags.get("date")) or first(tags.get("year")),
-        dup_key=norm_title(title) or norm_title(stem) or str(rel),
+        dup_key=norm_title(title) or norm_title(stem) or db_rel,
     )
 
 
@@ -118,21 +119,8 @@ def assign_groups(conn):
     return len(groups)
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--root", type=Path, default=config.DEFAULT_LIBRARY, help="library folder on this machine")
-    ap.add_argument("--workers", type=int, default=8)
-    ap.add_argument("--min-age", type=float, default=0,
-                    help="ignore files modified in the last N seconds (they may still be copying or downloading)")
-    ap.add_argument("--prune", action="store_true", help="drop index rows whose files no longer exist")
-    args = ap.parse_args()
-    root = args.root
-    if not root.is_dir():
-        raise SystemExit(f"Library folder not found: {root}")
-
-    conn = store.open_lib()
-    known = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT rel_path, size, mtime FROM tracks")}
-
+def walk_root(root, rid, known, min_age):
+    """-> (every audio file in this drive as index names, [(root, inner path, index name)] still to read, too_new)"""
     on_disk, todo, too_new = set(), [], 0
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
@@ -140,14 +128,98 @@ def main():
             if fn.startswith(".") or Path(fn).suffix.lower() not in config.AUDIO_EXTS:
                 continue
             rel = (Path(dirpath) / fn).relative_to(root)
-            on_disk.add(str(rel))
-            st = (root / rel).stat()
-            if known.get(str(rel)) != (st.st_size, st.st_mtime):
-                if time.time() - st.st_mtime < args.min_age:
+            db_rel = drives.make_rel(rid, str(rel))
+            on_disk.add(db_rel)
+            try:
+                st = (root / rel).stat()
+            except OSError:
+                continue
+            if known.get(db_rel) != (st.st_size, st.st_mtime):
+                if time.time() - st.st_mtime < min_age:
                     too_new += 1                       # picked up on a later run, once it has settled
                     continue
-                todo.append((root, rel))
-    print(f"{len(on_disk)} audio files on disk, {len(todo)} new or changed"
+                todo.append((root, rel, db_rel))
+    return on_disk, todo, too_new
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--root", type=Path, default=config.DEFAULT_LIBRARY, help="main library folder on this machine")
+    ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--min-age", type=float, default=0,
+                    help="ignore files modified in the last N seconds (they may still be copying or downloading)")
+    ap.add_argument("--prune", action="store_true", help="drop index rows whose files no longer exist, right away")
+    args = ap.parse_args()
+    root = args.root
+    now = time.time()
+    st = drives.settings()
+
+    conn = store.open_lib()
+    known = {r[0]: (r[1], r[2]) for r in conn.execute("SELECT rel_path, size, mtime FROM tracks")}
+    known_by_root = {}
+    for rel in known:
+        known_by_root.setdefault(drives.root_of(rel), []).append(rel)
+
+    # which drives to look at: the main library, the ones seen before, and any new one that is mounted now
+    wanted = {}                                                       # id -> path
+    if root.is_dir() or known_by_root.get(""):
+        wanted[""] = root
+    for rid, path in drives.load_roots(conn).items():
+        if rid:
+            wanted[rid] = path
+    for path, rid in drives.candidates(root):
+        if any(os.path.realpath(path) == os.path.realpath(p) for p in wanted.values()):
+            continue                                                  # already known
+        if rid in wanted:
+            if drives.is_online(wanted[rid]):                         # same name, another drive: give it its own id
+                n = 2
+                while f"{rid}-{n}" in wanted:
+                    n += 1
+                rid = f"{rid}-{n}"
+            # else: the same drive back under another mount point; it keeps its id and songs
+        wanted[rid] = path
+    if not wanted:
+        raise SystemExit(f"Library folder not found: {root}")
+
+    on_disk_all, todo, too_new = set(), [], 0
+    status = {}                                                       # id -> online?
+    for rid, path in wanted.items():
+        label = "main library" if not rid else f"drive '{rid}'"
+        if not drives.is_online(path, primary=(rid == "")):
+            status[rid] = False
+            if rid == "" or rid in drives.load_roots(conn):
+                print(f"{label} ({path}) is not available right now; its songs are skipped until it is back")
+            continue
+        found, t, tn = walk_root(Path(path), rid, known, args.min_age)
+        if not found and (known_by_root.get(rid) or rid):
+            # mounted but showing no music at all: a half-mounted share, not a deleted library
+            status[rid] = False
+            if known_by_root.get(rid) or rid in drives.load_roots(conn):
+                print(f"{label} ({path}) shows no audio files; treating it as away, nothing is deleted")
+            continue
+        status[rid] = True
+        drives.register(conn, rid, path, now, primary=(rid == ""))
+        on_disk_all |= found
+        todo += t
+        too_new += tn
+        gone = [p for p in known_by_root.get(rid, []) if p not in found]
+        if args.prune:
+            conn.executemany("DELETE FROM tracks WHERE rel_path=?", [(p,) for p in gone])
+            if gone:
+                print(f"pruned {len(gone)} missing files from the {label}")
+        else:
+            conn.executemany("UPDATE tracks SET gone_since=COALESCE(gone_since, ?) WHERE rel_path=?",
+                             [(now, p) for p in gone])
+            if gone:
+                print(f"{len(gone)} files are gone from the {label}; they are skipped and dropped after "
+                      f"{st['missing_days']:g} days")
+        back = [p for p in found if p in known]
+        conn.executemany("UPDATE tracks SET gone_since=NULL WHERE rel_path=? AND gone_since IS NOT NULL",
+                         [(p,) for p in back])
+        print(f"{label}: {len(found)} audio files")
+    for rid, ok in status.items():
+        drives.mark_status(conn, rid, ok, now)
+    print(f"{len(on_disk_all)} audio files on disk, {len(todo)} new or changed"
           + (f", {too_new} too recent to read yet" if too_new else ""))
 
     cols = "rel_path fmt size mtime duration title artist album genre year dup_key".split()
@@ -158,10 +230,10 @@ def main():
             if i % 500 == 0:
                 conn.commit()
                 print(f"  read {i}/{len(todo)}")
-    if args.prune:
-        gone = [p for p in known if p not in on_disk]
-        conn.executemany("DELETE FROM tracks WHERE rel_path=?", [(p,) for p in gone])
-        print(f"pruned {len(gone)} missing files")
+    purged = drives.purge(conn, now, st["missing_days"])
+    if any(purged.values()):
+        print("dropped from the index after being away too long: " + ", ".join(f"{k} {v}" for k, v in purged.items()
+                                                                              if v))
     conn.execute("INSERT OR REPLACE INTO meta VALUES('last_root', ?)", (str(root),))
     n_groups = assign_groups(conn)
     n_tracks = conn.execute("SELECT COUNT(*) FROM tracks").fetchone()[0]
