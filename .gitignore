@@ -1,0 +1,15 @@
+# Python environment, caches, downloaded model
+.venv/
+__pycache__/
+*.pyc
+hf_cache/
+
+# Your own data: library index, embeddings, play log. Copy it to the Pi with rsync instead (see deploy/README.md).
+data/
+
+# Machine-specific settings and logs
+musicrec.env
+*.log
+
+.DS_Store
+.idea/

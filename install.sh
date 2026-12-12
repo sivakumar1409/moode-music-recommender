@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# Installer for the music recommender on a 64-bit Raspberry Pi OS Lite.
+#
+#   sudo bash install.sh
+#
+# It installs the system packages, creates a Python environment, downloads the AI model, writes the settings,
+# and sets up three services: the recommendation server and the moOde helper (both always on), and a timer that
+# looks for new songs every 2 hours. Safe to run again: it keeps your settings and skips what is already done.
+#
+# Options (all optional; you are asked for what is missing):
+#   --library DIR        music folder on THIS machine
+#   --mpd-host HOST      moOde's address (e.g. moode.local)      --mpd-port N (6600)   --mpd-password PW
+#   --mpd-prefix NAME    the library's folder name inside moOde (e.g. NAS/Music); detected if left empty
+#   --user NAME          Linux user the services run as (default: the user who ran sudo)
+#   --yes                never ask questions, use defaults
+#   --enable-timer       switch the 2-hourly scan/embed timer on even if lots of songs still need embedding
+#   --skip-apt  --skip-model  --no-systemd    (for testing)
+set -euo pipefail
+
+PROJECT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$PROJECT"
+ENV_FILE="$PROJECT/musicrec.env"
+VENV="$PROJECT/.venv"
+SYSTEMD_DIR="${MUSICREC_SYSTEMD_DIR:-/etc/systemd/system}"
+LOG="$PROJECT/install.log"
+exec > >(tee -a "$LOG") 2>&1
+
+say()  { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+warn() { printf '\033[33mWARNING: %s\033[0m\n' "$*"; }
+die()  { printf '\n\033[31mERROR: %s\033[0m\n(full log: %s)\n' "$*" "$LOG"; exit 1; }
+
+# ---------------------------------------------------------------- settings: existing file < flags < questions
+MUSICREC_MODEL="clap"; MUSICREC_LIBRARY=""; MUSICREC_PORT="8765"; MUSICREC_HOST="127.0.0.1"
+MPD_HOST=""; MPD_PORT="6600"; MPD_PASSWORD=""; MPD_PREFIX=""; MUSICREC_QUEUE_AHEAD="2"
+if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
+REQS="$PROJECT/requirements-pi.txt"
+YES=0; SKIP_APT=0; SKIP_MODEL=0; NO_SYSTEMD=0; ENABLE_TIMER=0; RUN_USER=""; PREFIX_GIVEN=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --library) MUSICREC_LIBRARY="$2"; shift 2 ;;
+    --mpd-host) MPD_HOST="$2"; shift 2 ;;
+    --mpd-port) MPD_PORT="$2"; shift 2 ;;
+    --mpd-password) MPD_PASSWORD="$2"; shift 2 ;;
+    --mpd-prefix) MPD_PREFIX="$2"; PREFIX_GIVEN=1; shift 2 ;;
+    --user) RUN_USER="$2"; shift 2 ;;
+    --yes) YES=1; shift ;;
+    --enable-timer) ENABLE_TIMER=1; shift ;;
+    --requirements) REQS="$2"; shift 2 ;;
+    --skip-apt) SKIP_APT=1; shift ;;
+    --skip-model) SKIP_MODEL=1; shift ;;
+    --no-systemd) NO_SYSTEMD=1; shift ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    *) die "unknown option: $1 (see: bash install.sh --help)" ;;
+  esac
+done
+
+ask() {   # ask VAR "question" "default"   (keeps a value that is already set)
+  local var="$1" q="$2" def="${3:-}" ans
+  if [ -n "${!var:-}" ]; then return; fi
+  if [ "$YES" = 1 ] || [ ! -t 0 ]; then printf -v "$var" '%s' "$def"; return; fi
+  read -r -p "$q${def:+ [$def]}: " ans
+  printf -v "$var" '%s' "${ans:-$def}"
+}
+plain() { case "$2" in *'"'*|*'$'*|*'`'*|*$'\n'*) die "$1 must not contain \" \$ or \` characters";; esac; }
+as_user() { if [ "$(id -u)" -eq 0 ]; then sudo -u "$RUN_USER" -H "$@"; else "$@"; fi; }
+
+# ---------------------------------------------------------------- 1. checks
+say "1/8  Checking this machine"
+if [ "$NO_SYSTEMD" = 0 ] || [ "$SKIP_APT" = 0 ]; then
+  [ "$(id -u)" -eq 0 ] || die "please run with sudo:  sudo bash install.sh"
+fi
+[ -n "$RUN_USER" ] || RUN_USER="${SUDO_USER:-$(id -un)}"
+[ "$RUN_USER" != "root" ] || die "run it with sudo from your normal user (not logged in as root), or pass --user NAME"
+id "$RUN_USER" >/dev/null 2>&1 || die "no such user: $RUN_USER"
+ARCH="$(uname -m)"
+case "$ARCH" in
+  aarch64|arm64) ;;
+  armv7l|armv6l) die "this is a 32-bit system ($ARCH). PyTorch needs 64-bit: reinstall Raspberry Pi OS Lite (64-bit)." ;;
+  *) warn "unusual CPU type '$ARCH' (expected aarch64 on a Pi); continuing" ;;
+esac
+FREE_MB=$(df -Pm "$PROJECT" | awk 'NR==2{print $4}')
+[ "$FREE_MB" -ge 3000 ] || die "only ${FREE_MB} MB free here; about 3 GB are needed (PyTorch + the model)"
+MEM_MB=$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)
+echo "user: $RUN_USER | cpu: $ARCH | memory: ${MEM_MB} MB | free disk: ${FREE_MB} MB | folder: $PROJECT"
+[ "$MEM_MB" -ge 1500 ] || warn "less than 2 GB of memory: embedding new songs may fail here. Serving works fine."
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || die "Python 3.9 or newer is required"
+
+# ---------------------------------------------------------------- 2. questions
+say "2/8  Settings"
+ask MUSICREC_LIBRARY "Folder with your music on this machine (e.g. /mnt/nas/Music)" ""
+[ -n "$MUSICREC_LIBRARY" ] || die "the music folder is required: --library DIR"
+as_user test -d "$MUSICREC_LIBRARY" || die "'$MUSICREC_LIBRARY' is not a folder that user '$RUN_USER' can read"
+ask MPD_HOST "moOde's address (e.g. moode.local; leave empty to skip the moOde helper for now)" ""
+if [ -n "$MPD_HOST" ]; then
+  ask MPD_PORT "MPD port" "6600"
+  ask MPD_PASSWORD "MPD password (empty if none)" ""
+fi
+for v in MUSICREC_LIBRARY MPD_HOST MPD_PORT MPD_PASSWORD MPD_PREFIX; do plain "$v" "${!v}"; done
+echo "music folder: $MUSICREC_LIBRARY | moOde: ${MPD_HOST:-(not set)}"
+
+# ---------------------------------------------------------------- 3. system packages
+say "3/8  System packages (ffmpeg, python venv)"
+if [ "$SKIP_APT" = 1 ]; then echo "skipped"; else
+  apt-get update -y
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    python3 python3-venv python3-pip ffmpeg libgomp1 ca-certificates
+fi
+
+# ---------------------------------------------------------------- 4. python environment
+say "4/8  Python environment and libraries (PyTorch is large: this can take 10-20 minutes)"
+as_user mkdir -p "$PROJECT/data"
+[ -x "$VENV/bin/python" ] || as_user python3 -m venv "$VENV"
+as_user "$VENV/bin/pip" install --no-cache-dir --upgrade pip wheel
+as_user "$VENV/bin/pip" install --no-cache-dir -r "$REQS"
+
+# ---------------------------------------------------------------- 5. the model
+say "5/8  AI model ($MUSICREC_MODEL): downloading once, then it is used offline"
+HF_DIR="$PROJECT/hf_cache"
+if [ "$SKIP_MODEL" = 1 ]; then echo "skipped"; else
+  as_user env HF_HOME="$HF_DIR" HF_HUB_OFFLINE=0 MUSICREC_ENV=/nonexistent "$VENV/bin/python" - <<PY
+import sys
+sys.path.insert(0, "$PROJECT")
+import embed
+embed.Embedder("$MUSICREC_MODEL")
+print("model downloaded and loads correctly")
+PY
+fi
+
+# ---------------------------------------------------------------- 6. settings file
+say "6/8  Writing $ENV_FILE"
+if [ -n "$MPD_HOST" ] && [ "$PREFIX_GIVEN" = 0 ] && [ -z "$MPD_PREFIX" ]; then
+  echo "looking for the folder name moOde uses for your music ..."
+  DETECT="$(as_user env MUSICREC_ENV=/nonexistent MUSICREC_LIBRARY="$MUSICREC_LIBRARY" MPD_HOST="$MPD_HOST" \
+            MPD_PORT="$MPD_PORT" MPD_PASSWORD="$MPD_PASSWORD" "$VENV/bin/python" check_install.py --detect-prefix || true)"
+  case "$DETECT" in
+    PREFIX=*) MPD_PREFIX="${DETECT#PREFIX=}"; echo "found: '$MPD_PREFIX'" ;;
+    *) warn "could not detect it ($DETECT)"
+       ask MPD_PREFIX "The library's folder name in moOde (e.g. NAS/Music)" "" ;;
+  esac
+fi
+plain MPD_PREFIX "$MPD_PREFIX"
+umask 077
+cat > "$ENV_FILE" <<EOF
+# Written by install.sh. Edit, then:  sudo systemctl restart musicrec-server musicrec-helper
+MUSICREC_LIBRARY="$MUSICREC_LIBRARY"
+MUSICREC_MODEL="$MUSICREC_MODEL"
+MUSICREC_DATA="$PROJECT/data"
+HF_HOME="$HF_DIR"
+MUSICREC_HOST="$MUSICREC_HOST"
+MUSICREC_PORT="$MUSICREC_PORT"
+MPD_HOST="$MPD_HOST"
+MPD_PORT="$MPD_PORT"
+MPD_PASSWORD="$MPD_PASSWORD"
+MPD_PREFIX="$MPD_PREFIX"
+MUSICREC_QUEUE_AHEAD="$MUSICREC_QUEUE_AHEAD"
+EOF
+chown "$RUN_USER" "$ENV_FILE" 2>/dev/null || true
+umask 022
+chmod +x "$PROJECT/install.sh" "$PROJECT/uninstall.sh" "$PROJECT/bin/musicrec" 2>/dev/null || true
+
+# ---------------------------------------------------------------- 7. services
+say "7/8  Services"
+EMB_N="$(as_user "$VENV/bin/python" -c "
+import store
+print(store.open_emb().execute('select count(*) from emb where model=?', ('$MUSICREC_MODEL',)).fetchone()[0])" 2>/dev/null || echo 0)"
+if [ "$NO_SYSTEMD" = 1 ]; then echo "skipped (--no-systemd)"; else
+  for u in server helper update; do
+    sed -e "s|@USER@|$RUN_USER|g" -e "s|@PROJECT@|$PROJECT|g" "deploy/musicrec-$u.service" > "$SYSTEMD_DIR/musicrec-$u.service"
+  done
+  cp deploy/musicrec-update.timer "$SYSTEMD_DIR/musicrec-update.timer"
+  ln -sf "$PROJECT/bin/musicrec" /usr/local/bin/musicrec
+  systemctl daemon-reload
+  systemctl enable --now musicrec-server.service
+  if [ -n "$MPD_HOST" ]; then systemctl enable --now musicrec-helper.service
+  else echo "moOde helper not enabled (no moOde address given). Later: edit musicrec.env, then: sudo systemctl enable --now musicrec-helper"; fi
+
+  # the 2-hourly timer: only switch it on by itself when little is waiting; a first full run on a Pi takes days
+  echo "scanning the music folder to see what still needs embedding ..."
+  WAITING="$(as_user "$VENV/bin/python" update.py --dry-run 2>&1 | tee /dev/stderr | grep -oE '[0-9]+ songs need' | grep -oE '^[0-9]+' || true)"
+  WAITING="${WAITING:-0}"
+  if [ "$WAITING" -le 300 ] || [ "$ENABLE_TIMER" = 1 ]; then
+    systemctl enable --now musicrec-update.timer
+    echo "timer on: new songs are looked for every 2 hours"
+  else
+    warn "$WAITING songs still need embedding. On a Pi that takes days, so the timer is NOT switched on."
+    echo "   Fastest: copy data/ from the Mac (see deploy/README.md), then: sudo systemctl enable --now musicrec-update.timer"
+    echo "   Or accept the long run:  sudo systemctl enable --now musicrec-update.timer"
+  fi
+fi
+
+# ---------------------------------------------------------------- 8. final check
+say "8/8  Checking the installation (loads the model and embeds one song: a minute or two on a Pi)"
+as_user "$VENV/bin/python" check_install.py || warn "some checks failed: see the FAIL lines above"
+
+say "Done"
+cat <<EOF
+Everyday commands:   musicrec status | musicrec logs | musicrec recent | musicrec check
+Settings:            $ENV_FILE
+Embeddings so far:   $EMB_N songs
+EOF
+if [ "${EMB_N:-0}" -eq 0 ]; then
+  echo
+  echo "No embeddings yet. Copy data/ from your Mac now (the server picks it up within a minute):"
+  echo "   rsync -av data/ $RUN_USER@$(hostname).local:$PROJECT/data/"
+fi

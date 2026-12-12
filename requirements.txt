@@ -1,0 +1,9 @@
+# Pinned for an Intel Mac: PyTorch stopped publishing Intel-macOS wheels after 2.2.2,
+# which also needs Python 3.9-3.12 and numpy < 2.
+torch==2.2.2
+numpy<2
+transformers>=4.38,<4.46
+mutagen
+python-mpd2     # the moOde helper, its checks and the tests talk to MPD with this
+# MERT's custom model code may ask for this; install it only if you see "No module named 'nnAudio'"
+# nnAudio

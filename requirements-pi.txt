@@ -1,0 +1,8 @@
+# Installed into .venv by install.sh on a 64-bit Raspberry Pi OS Lite.
+# The versions of transformers must stay in this range: the same range was used to build the embeddings.
+torch
+transformers>=4.38,<4.46
+mutagen
+python-mpd2
+numpy<2; python_version < "3.13"
+numpy; python_version >= "3.13"

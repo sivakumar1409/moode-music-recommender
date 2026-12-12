@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""One scheduled job: scan the library, and embed only if there is something new, but never while music plays.
+
+Meant to run every 2 hours from a systemd timer (see deploy/). Rules:
+  1. If moOde is playing music right now, skip this run entirely. The next scheduled run tries again.
+  2. Otherwise scan, and embed anything missing.
+  3. While scanning or embedding, a watcher checks the player every 5 seconds. The moment a song starts playing it
+     kills the running step on the spot (nothing is lost: every song is saved as soon as it is embedded).
+     The work simply continues at the next scheduled run.
+Cheap when nothing changed: the scan takes seconds and the AI model is never loaded.
+
+  python update.py                 # scan, then embed anything missing
+  python update.py --dry-run       # scan and report what WOULD be embedded
+  python update.py --force         # ignore the player: run even while music plays, and never stop early
+Settings: MUSICREC_LIBRARY, MUSICREC_MODEL (default clap), MUSICREC_DATA, and for the playback check MPD_HOST
+(empty = no check, e.g. on the Mac), MPD_PORT, MPD_PASSWORD, MUSICREC_PLAYING_POLL_SECONDS (5).
+"""
+import argparse
+import collections
+import datetime
+import fcntl
+import os
+import signal
+import subprocess
+import sys
+import threading
+
+import config
+import store
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+POLL_SECONDS = float(os.environ.get("MUSICREC_PLAYING_POLL_SECONDS", "5"))
+SCAN_SCRIPT = os.environ.get("MUSICREC_SCAN_SCRIPT", "scan_library.py")      # overridable for tests
+EMBED_SCRIPT = os.environ.get("MUSICREC_EMBED_SCRIPT", "embed.py")
+
+
+def log(msg):
+    line = f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}  {msg}"
+    print(line, flush=True)
+    try:
+        config.DATA.mkdir(parents=True, exist_ok=True)
+        with open(config.DATA / "update.log", "a") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
+
+
+class Playback:
+    """Asks MPD (moOde's player) whether music is playing. Without MPD_HOST there is nothing to ask."""
+
+    def __init__(self):
+        self.host = os.environ.get("MPD_HOST", "").strip()
+        self.port = int(os.environ.get("MPD_PORT", "6600"))
+        self.password = os.environ.get("MPD_PASSWORD", "")
+        self.enabled = bool(self.host)
+        self._complained = False
+
+    def is_playing(self):
+        """True / False, or None when the player cannot be reached (callers treat that as 'not playing')."""
+        if not self.enabled:
+            return False
+        try:
+            from mpd import MPDClient
+            c = MPDClient()
+            c.timeout = 5
+            c.connect(self.host, self.port)
+            try:
+                if self.password:
+                    c.password(self.password)
+                return c.status().get("state") == "play"
+            finally:
+                try:
+                    c.disconnect()
+                except Exception:
+                    pass
+        except ImportError:
+            self.enabled = False
+            log("python-mpd2 is not installed: the playback check is off")
+            return False
+        except Exception as e:
+            if not self._complained:
+                self._complained = True
+                log(f"cannot reach the player at {self.host}:{self.port} ({e}); treating it as not playing")
+            return None
+
+
+def run_step(cmd, playback):
+    """Run one step. With `playback`, a watcher thread stops the step (and everything it started) the moment music
+    plays. Returns (exit code, stopped_for_music)."""
+    log("run: " + " ".join(cmd))
+    proc = subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            start_new_session=True)               # own process group, so ffmpeg children die too
+    stopped, finished = threading.Event(), threading.Event()
+    tail, progress = collections.deque(maxlen=12), [0]
+
+    def read_output():
+        for line in proc.stdout:
+            line = line.rstrip()
+            tail.append(line)
+            if line.lstrip().startswith("skip"):
+                log("   " + line.strip())
+            elif "songs/s" in line:                               # embed.py prints one of these every 5 songs
+                progress[0] += 1
+                if progress[0] % 5 == 0:
+                    log("   " + line.strip())
+
+    def watch():
+        while not finished.wait(POLL_SECONDS):
+            if playback.is_playing():
+                stopped.set()
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                return
+
+    threads = [threading.Thread(target=read_output, daemon=True)]
+    if playback is not None and playback.enabled:
+        threads.append(threading.Thread(target=watch, daemon=True))
+    for t in threads:
+        t.start()
+    rc = proc.wait()
+    finished.set()
+    for t in threads:
+        t.join(timeout=5)
+    for line in list(tail)[-6:]:
+        log("   " + line)
+    return rc, stopped.is_set()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--model", default=os.environ.get("MUSICREC_MODEL", "clap"))
+    ap.add_argument("--min-age", type=int, default=600, help="seconds a file must be unchanged before it is read")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--force", action="store_true", help="ignore the player: run even while music plays")
+    args = ap.parse_args()
+
+    config.DATA.mkdir(parents=True, exist_ok=True)
+    lock = open(config.DATA / "update.lock", "w")            # never run two updates at once
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        log("another update is still running; skipping this one")
+        return 0
+    try:
+        os.nice(19)                                            # children inherit: stay out of the way
+    except OSError:
+        pass
+
+    playback = None if args.force else Playback()
+    if playback is not None and not args.dry_run and playback.is_playing():
+        log("music is playing: skipping this run; the next scheduled run will try again")
+        return 0
+
+    py = sys.executable
+    rc, stopped = run_step([py, SCAN_SCRIPT, "--min-age", str(args.min_age)], None if args.dry_run else playback)
+    if stopped:
+        log("music started: scan stopped; the next scheduled run will continue")
+        return 0
+    if rc != 0:
+        log("scan failed; stopping")
+        return 1
+
+    n = len(store.pending(store.open_lib(), store.open_emb(), args.model))
+    if n == 0:
+        log("nothing new to embed")
+        return 0
+    log(f"{n} songs need embedding with '{args.model}'")
+    if args.dry_run:
+        return 0
+    rc, stopped = run_step([py, EMBED_SCRIPT, "--model", args.model], playback)
+    if stopped:
+        left = len(store.pending(store.open_lib(), store.open_emb(), args.model))
+        log(f"music started: embedding stopped at once; {left} songs still waiting; "
+            "progress is saved and the next scheduled run will continue")
+        return 0
+    log("embedding finished" if rc == 0 else f"embedding exited with code {rc}")
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

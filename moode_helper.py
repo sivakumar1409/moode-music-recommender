@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""moOde helper: always on. Watches the player and keeps the next songs queued.
+
+Rule (the queue is never more than two songs ahead of the one playing):
+  * upcoming = songs in the queue after the one that is playing
+  * if upcoming < 2, ask the recommendation server for the next song(s) and append them
+  So when the second-last song of the queue starts playing, one more is added; when you skip, the song after
+  it is already queued. Songs you queue yourself count too: nothing is added while you still have 2 or more
+  queued. Radio streams and files outside the library are left alone.
+
+It also records every play to data/plays.sqlite (finished or skipped), which the learning step will use later.
+
+Settings (environment): MPD_HOST, MPD_PORT (6600), MPD_PASSWORD, MPD_PREFIX (see below), MUSICREC_SERVER
+(http://127.0.0.1:8765), MUSICREC_QUEUE_AHEAD (2), MUSICREC_POLL_SECONDS (2).
+MPD_PREFIX is the player's name for the library folder: if the library is shown in moOde as NAS/Music/..., it is
+"NAS/Music". A song's player path is MPD_PREFIX + "/" + its path inside the library.
+"""
+import argparse
+import collections
+import json
+import logging
+import os
+import sqlite3
+import time
+import urllib.error
+import urllib.request
+
+from mpd import CommandError, MPDClient, MPDError
+
+import config
+
+log = logging.getLogger("musicrec.helper")
+FINISHED_MARGIN = 8.0     # a song that stopped within this many seconds of its end counts as finished
+HISTORY = 20              # songs of listening history sent along as context
+
+
+def uri_to_rel(uri, prefix):
+    if not uri:
+        return None
+    if not prefix:
+        return uri
+    return uri[len(prefix) + 1:] if uri.startswith(prefix + "/") else None
+
+
+def rel_to_uri(rel, prefix):
+    return f"{prefix}/{rel}" if prefix else rel
+
+
+def num(value, default=0.0):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def elapsed_duration(st):
+    elapsed, duration = num(st.get("elapsed"), -1), num(st.get("duration"), -1)
+    if (elapsed < 0 or duration < 0) and ":" in str(st.get("time", "")):     # older MPD: "elapsed:total"
+        e, d = str(st["time"]).split(":")[:2]
+        elapsed, duration = num(e), num(d)
+    return max(elapsed, 0.0), max(duration, 0.0)
+
+
+class PlayLog:
+    def __init__(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path, timeout=30, check_same_thread=False)
+        self.db.execute("""CREATE TABLE IF NOT EXISTS plays(
+            id INTEGER PRIMARY KEY, started REAL, rel_path TEXT, added_by TEXT, prev_rel_path TEXT,
+            duration REAL, played REAL, outcome TEXT, hour INTEGER, weekday INTEGER)""")
+        self.db.commit()
+
+    def start(self, rel, added_by, prev):
+        lt = time.localtime()
+        cur = self.db.execute("INSERT INTO plays(started, rel_path, added_by, prev_rel_path, hour, weekday) "
+                              "VALUES(?,?,?,?,?,?)", (time.time(), rel, added_by, prev, lt.tm_hour, lt.tm_wday))
+        self.db.commit()
+        return cur.lastrowid
+
+    def finish(self, row, played, duration, outcome):
+        self.db.execute("UPDATE plays SET played=?, duration=?, outcome=? WHERE id=?", (played, duration, outcome, row))
+        self.db.commit()
+
+
+class Helper:
+    def __init__(self, a):
+        self.host, self.port, self.password = a.mpd_host, a.mpd_port, a.mpd_password
+        self.prefix = (a.mpd_prefix or "").strip("/")
+        self.server = a.server.rstrip("/")
+        self.ahead, self.poll = a.ahead, a.poll
+        self.playlog = PlayLog(config.DATA / "plays.sqlite")
+        self.c = None
+        self.cur = None                                  # the song being tracked for the play log
+        self.history = collections.deque(maxlen=HISTORY) # library songs played recently, oldest first
+        self.added_ids = collections.deque(maxlen=200)   # MPD song ids that WE queued
+        self.retry_after = 0.0
+        self.warned = set()
+
+    # ---- connection -------------------------------------------------------------------------------------
+    def connect(self):
+        c = MPDClient()
+        c.timeout = 10
+        c.connect(self.host, self.port)
+        if self.password:
+            c.password(self.password)
+        self.c = c
+        log.info("connected to MPD at %s:%d (library prefix '%s')", self.host, self.port, self.prefix)
+
+    def disconnect(self):
+        try:
+            self.c.disconnect()
+        except Exception:
+            pass
+        self.c = None
+
+    def warn_once(self, key, msg, *args):
+        if key not in self.warned:
+            self.warned.add(key)
+            log.warning(msg, *args)
+
+    # ---- main loop --------------------------------------------------------------------------------------
+    def run(self):
+        backoff = 2
+        while True:
+            try:
+                self.connect()
+                backoff = 2
+                while True:
+                    self.tick()
+                    time.sleep(self.poll)
+            except (MPDError, OSError) as e:
+                log.warning("lost contact with MPD (%s); retrying in %ds", e, backoff)
+                self.disconnect()
+                time.sleep(backoff)
+                backoff = min(backoff * 2, 30)
+
+    def tick(self):
+        st = self.c.status()
+        state = st.get("state")
+        playing = state in ("play", "pause") and st.get("songid") is not None
+        self.track_playback(st, playing)
+        if playing:
+            self.ensure_ahead(st)
+
+    # ---- play log ---------------------------------------------------------------------------------------
+    def track_playback(self, st, playing):
+        elapsed, duration = elapsed_duration(st)
+        if playing and self.cur and self.cur["songid"] == st["songid"]:
+            self.cur["elapsed"], self.cur["duration"] = elapsed, duration or self.cur["duration"]
+            return
+        if self.cur:                                     # the song changed or playback stopped
+            c = self.cur
+            near_end = c["duration"] > 0 and c["elapsed"] >= c["duration"] - FINISHED_MARGIN
+            outcome = "finished" if near_end else ("skipped" if playing else "stopped")
+            self.playlog.finish(c["row"], c["elapsed"], c["duration"], outcome)
+            self.history.append(c["rel"])
+            self.cur = None
+        if playing:
+            song = self.c.currentsong()
+            rel = uri_to_rel(song.get("file"), self.prefix)
+            if rel is None:                              # radio or a file outside the library
+                self.cur = None
+                return
+            by = "recommender" if st["songid"] in self.added_ids else "other"
+            prev = self.history[-1] if self.history else None
+            row = self.playlog.start(rel, by, prev)
+            self.cur = {"songid": st["songid"], "rel": rel, "row": row, "elapsed": elapsed, "duration": duration}
+
+    # ---- keep the queue topped up -----------------------------------------------------------------------
+    def ensure_ahead(self, st):
+        if st.get("random") == "1":
+            return self.warn_once("random", "MPD random mode is on, so the queue order is not predictable; "
+                                            "not adding songs while it is on")
+        if "song" not in st or time.time() < self.retry_after:
+            return
+        pos, length = int(st["song"]), int(st["playlistlength"])
+        need = self.ahead - (length - pos - 1)
+        if need <= 0:
+            return
+        entries = self.c.playlistinfo(f"{max(0, pos - 15)}:{length}")
+        queue_rels = [r for r in (uri_to_rel(e.get("file"), self.prefix) for e in entries) if r]
+        if not queue_rels:
+            return self.warn_once("foreign", "the playing queue has no library songs (radio or other source); "
+                                             "leaving it alone")
+        context = [r for r in self.history if r not in queue_rels] + queue_rels
+        exclude = []
+        for _ in range(need):
+            rel = self.add_one(context, exclude)
+            if rel is None:
+                self.retry_after = max(self.retry_after, time.time() + 30)
+                return
+            context.append(rel)
+
+    def ask(self, context, exclude):
+        body = json.dumps({"context": context, "k": 1, "exclude": exclude}).encode()
+        req = urllib.request.Request(self.server + "/next", body, {"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return json.load(r)["tracks"]
+        except urllib.error.HTTPError as e:
+            log.warning("recommendation server said %s: %s", e.code, e.read().decode()[:200])
+            if e.code == 503:                            # no embeddings yet: do not nag the server every few seconds
+                self.retry_after = time.time() + 120
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            log.warning("recommendation server not reachable (%s)", e)
+        return []
+
+    def add_one(self, context, exclude):
+        for _ in range(3):                               # a suggestion MPD does not know is excluded and replaced
+            tracks = self.ask(context, exclude)
+            if not tracks:
+                return None
+            rel = tracks[0]["rel_path"]
+            uri = rel_to_uri(rel, self.prefix)
+            try:
+                added = self.c.addid(uri)
+                songid = added["id"] if isinstance(added, dict) else added   # python-mpd2 returns the id itself
+            except CommandError as e:
+                log.error("MPD refused '%s': %s (is MPD_PREFIX right?)", uri, e)
+                exclude.append(rel)
+                continue
+            self.added_ids.append(songid)
+            log.info("queued: %s - %s", tracks[0]["title"], tracks[0]["artist"])
+            return rel
+        return None
+
+
+def main():
+    e = os.environ.get
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--mpd-host", default=e("MPD_HOST", "localhost"))
+    ap.add_argument("--mpd-port", type=int, default=int(e("MPD_PORT", "6600")))
+    ap.add_argument("--mpd-password", default=e("MPD_PASSWORD", ""))
+    ap.add_argument("--mpd-prefix", default=e("MPD_PREFIX", ""))
+    ap.add_argument("--server", default=e("MUSICREC_SERVER", f"http://127.0.0.1:{e('MUSICREC_PORT', '8765')}"))
+    ap.add_argument("--ahead", type=int, default=int(e("MUSICREC_QUEUE_AHEAD", "2")))
+    ap.add_argument("--poll", type=float, default=float(e("MUSICREC_POLL_SECONDS", "2")))
+    args = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    Helper(args).run()
+
+
+if __name__ == "__main__":
+    main()

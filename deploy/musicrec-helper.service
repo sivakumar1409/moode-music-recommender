@@ -1,0 +1,17 @@
+[Unit]
+Description=Music recommender: moOde helper (keeps the next songs queued)
+After=network-online.target musicrec-server.service
+Wants=network-online.target musicrec-server.service
+
+[Service]
+User=@USER@
+WorkingDirectory=@PROJECT@
+EnvironmentFile=@PROJECT@/musicrec.env
+ExecStart=@PROJECT@/.venv/bin/python moode_helper.py
+Restart=always
+RestartSec=5
+MemoryMax=128M
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

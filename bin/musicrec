@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Everyday commands for the recommender on the Pi:  musicrec help
+PROJECT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+cd "$PROJECT" || exit 1
+PY="$PROJECT/.venv/bin/python"
+cmd="${1:-help}"; shift || true
+case "$cmd" in
+  check)   exec "$PY" check_install.py "$@" ;;
+  update)  exec "$PY" update.py "$@" ;;
+  status)  systemctl --no-pager status musicrec-server musicrec-helper musicrec-update.timer | cat ;
+           echo; "$PY" - <<'PY'
+import config, store
+lc, ec = store.open_lib(), store.open_emb()
+print("songs in library index:", lc.execute("select count(distinct group_id) from tracks").fetchone()[0])
+print("songs embedded:        ", ec.execute("select count(*) from emb").fetchone()[0], "(files; one copy per song)")
+PY
+           ;;
+  logs)    exec journalctl -u musicrec-helper -u musicrec-server -u musicrec-update -f -n 40 "$@" ;;
+  recent)  "$PY" - "$@" <<'PY'
+import sqlite3, sys, time, config
+db = sqlite3.connect(config.DATA / "plays.sqlite")
+n = int(sys.argv[1]) if len(sys.argv) > 1 else 20
+for ts, rel, by, outcome, played, dur in db.execute(
+        "select started, rel_path, added_by, outcome, played, duration from plays order by id desc limit ?", (n,)):
+    print(f"{time.strftime('%d %b %H:%M', time.localtime(ts))}  {outcome or 'playing':9s} {by:11s} "
+          f"{int(played or 0):4d}/{int(dur or 0):<4d}s  {rel[-70:]}")
+PY
+           ;;
+  search|similar|next) exec "$PY" recommender.py --model "${MUSICREC_MODEL:-clap}" "$cmd" "$@" ;;
+  *) cat <<'EOF'
+musicrec check [--quick]        verify the installation (packages, model, library, server, moOde)
+musicrec status                 service states and how many songs are embedded
+musicrec logs                   follow the logs of all three parts
+musicrec recent [N]             the last N plays: finished / skipped, and who queued them
+musicrec update [--force]       scan and embed anything new now (skips if music plays; --force ignores that)
+musicrec update --dry-run       only report how many songs are waiting
+musicrec search "text"          find songs;  musicrec similar "text";  musicrec next "text"
+EOF
+  ;;
+esac
