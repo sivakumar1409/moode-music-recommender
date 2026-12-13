@@ -220,3 +220,7 @@ Besides `--library`, the scan looks at every drive that is mounted under `/media
 It is one page that loads once: after that it only calls small API routes (`/api/player/...`), and changes made anywhere (moOde's own page, a phone app, the helper) are pushed to it over a single event stream, so nothing polls. A reload costs a "304 Not Modified". It needs `MPD_HOST` to be set; without it the Player tabs say so.
 
 Output device, volume type and NAS mounting come in a later step and will use moOde's own interfaces.
+
+## Troubleshooting: "No space left on device" while installing
+
+On a Pi, plain `pip install torch` downloads several GB of NVIDIA CUDA packages that a Pi cannot use, and unpacks them into `/tmp`, which on moOde lives in memory. `install.sh` avoids both: it installs the small CPU-only PyTorch and gives pip a temporary folder on the disk. If an earlier run left a half-finished `.venv` full of NVIDIA packages, the installer removes it and starts again.
