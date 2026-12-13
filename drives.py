@@ -34,6 +34,8 @@ def settings():
         "dirs": [d for d in e("MUSICREC_DRIVE_DIRS", "/media:/mnt/NAS:/mnt").split(":") if d],
         "require_mount": e("MUSICREC_REQUIRE_MOUNT", "1").strip().lower() not in ("0", "no", "false", "off"),
         "missing_days": float(e("MUSICREC_MISSING_DAYS", "30")),
+        # drives named by hand: MUSICREC_EXTRA_DRIVES="Nas=/Volumes/media/music;Usb1=/Volumes/Usb1"  (id=folder, ';' between)
+        "extra": [tuple(x.split("=", 1)) for x in e("MUSICREC_EXTRA_DRIVES", "").split(";") if "=" in x],
     }
 
 
@@ -102,7 +104,8 @@ def is_online(path, primary=False):
     try:
         if not os.path.isdir(p):
             return False
-        if not primary and settings()["require_mount"] and not os.path.ismount(p):
+        named = any(os.path.realpath(f.strip()) == os.path.realpath(p) for _, f in settings()["extra"])
+        if not primary and not named and settings()["require_mount"] and not os.path.ismount(p):
             return False
         with os.scandir(p) as it:
             return next(it, None) is not None
@@ -141,11 +144,17 @@ def _clean_id(name):
 def candidates(primary_root):
     """Folders that look like a drive or share: [(Path, id)], never the main library or anything inside/around it."""
     s = settings()
-    if not s["auto"]:
-        return []
     prim = os.path.realpath(str(primary_root)) if primary_root else None
-    parents = {os.path.realpath(d) for d in s["dirs"]}
     out, seen = [], set()
+    for rid, folder in s["extra"]:                       # drives named by hand always count (no mount-point check)
+        rid, folder = _clean_id(rid.strip()), folder.strip()
+        rp = os.path.realpath(folder)
+        if rid and os.path.isdir(folder) and rp not in seen and not (prim and rp == prim):
+            seen.add(rp)
+            out.append((Path(folder), rid))
+    if not s["auto"]:
+        return out
+    parents = {os.path.realpath(d) for d in s["dirs"]}
     for d in s["dirs"]:
         try:
             names = sorted(os.listdir(d))

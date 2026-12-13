@@ -227,10 +227,10 @@ On a Pi, plain `pip install torch` downloads several GB of NVIDIA CUDA packages 
 
 ## Embedding the NAS on a faster computer
 
-Embedding is slow on a Pi (about 7 s per song). You can do it on a laptop and bring the result over. On the laptop, with the NAS mounted (for example at `/Volumes/Nas`), expose it under the same name the Pi uses (`Nas`) and use a separate data folder, so the laptop's own data is untouched:
+Embedding is slow on a Pi (about 7 s per song). You can do it on a laptop and bring the result over. On the laptop, with the NAS mounted (for example at `/Volumes/media`), name the folder the Pi calls `Nas` and use a separate data folder, so the laptop's own data is untouched:
 
-    mkdir -p ~/nas-link && ln -s /Volumes/Nas ~/nas-link/Nas
-    export MUSICREC_DATA=$HOME/nas-embed-data MUSICREC_LIBRARY="" MUSICREC_DRIVE_DIRS=$HOME/nas-link MUSICREC_REQUIRE_MOUNT=0
+    export MUSICREC_DATA=$HOME/nas-embed-data MUSICREC_LIBRARY="" MUSICREC_AUTO_DRIVES=0
+    export MUSICREC_EXTRA_DRIVES="Nas=/Volumes/media/audio/hq_audio/HQ_Best"     # name=folder, ';' between several
     python scan_library.py && python embed.py --model clap
 
 Copy `~/nas-embed-data/embeddings.sqlite` to the Pi, then on the Pi: `musicrec merge FILE.sqlite --model clap`. It only adds songs that are missing and never overwrites. Run `musicrec update` afterwards to embed whatever is left.

@@ -243,6 +243,18 @@ def main():
     r = subprocess.run([sys.executable, "-c", "import config;print(config.DEFAULT_LIBRARY)"], capture_output=True, text=True,
                        cwd=ROOT, env=env)
     check(r.stdout.strip() == "None", "an empty MUSICREC_LIBRARY means no main library (not the current folder)")
+    print("a drive named by hand (no mount point, auto-detection off)")
+    nm = TMP / "named"
+    wav(nm / "share/deep/Album Y/01 - Why.wav", 3, 21)
+    env = dict(os.environ, MUSICREC_DATA=str(nm / "data"), MUSICREC_DB=str(nm / "data" / "library.sqlite"),
+               MUSICREC_EMB_DB=str(nm / "data" / "embeddings.sqlite"), MUSICREC_LIBRARY="", MUSICREC_AUTO_DRIVES="0",
+               MUSICREC_EXTRA_DRIVES=f"Nas={nm / 'share/deep'}")
+    r = subprocess.run([sys.executable, str(ROOT / "scan_library.py")], capture_output=True, text=True, cwd=ROOT, env=env)
+    check(r.returncode == 0, "the scan runs" + ("" if r.returncode == 0 else ": " + r.stderr[-200:]))
+    db = sqlite3.connect(nm / "data" / "library.sqlite")
+    check([x[0] for x in db.execute("SELECT rel_path FROM tracks")] == ["@Nas/Album Y/01 - Why.wav"],
+          "its songs are named @Nas/... like the Pi's")
+    check(db.execute("SELECT missing_since FROM roots WHERE id='Nas'").fetchone()[0] is None, "and it counts as online")
     print(f"\nall {len(passed)} checks passed")
     shutil.rmtree(TMP, ignore_errors=True)
 
