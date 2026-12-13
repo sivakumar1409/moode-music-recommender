@@ -195,6 +195,7 @@ Besides `--library`, the scan looks at every drive that is mounted under `/media
 - **Back:** songs return at once, with no re-embedding and with their history.
 - **Gone for good:** after `MUSICREC_MISSING_DAYS` (30) a drive's songs, and files deleted from a drive that is still there, are dropped from the index. Embeddings are kept, so a return later costs no embedding time.
 - **moOde names:** `USB/<name>` for USB disks and `NAS/<name>` for shares; with `MPD_PREFIX=@leaf` songs are matched by album folder and file name as usual.
+- **No main library needed:** `--library` is optional. Without it only the drives found automatically are indexed, and `MPD_PREFIX` defaults to `@leaf` (songs matched by album folder and file name).
 - **Limits:** a drive that holds your main library folder (for example the NAS share that contains `--library`) is not indexed a second time, so other folders on that same share are not seen; point `--library` at the share's top folder. Switch it off with `--no-auto-drives` or `MUSICREC_AUTO_DRIVES=0`.
 
 ## Logs

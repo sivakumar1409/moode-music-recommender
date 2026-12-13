@@ -224,6 +224,25 @@ def main():
     st.check_drives()
     st.reload()
     check(len(st.rec.g) == n_all, "and takes them back when it returns")
+    print("no main library at all (only drives)")
+    nl = TMP / "nolib"
+    wav(nl / "media/USB9/Album Z/01 - Zed.wav", 3, 13)
+    env = dict(os.environ, MUSICREC_DATA=str(nl / "data"), MUSICREC_DB=str(nl / "data" / "library.sqlite"),
+               MUSICREC_EMB_DB=str(nl / "data" / "embeddings.sqlite"), MUSICREC_LIBRARY="",
+               MUSICREC_DRIVE_DIRS=str(nl / "media"))
+    r = subprocess.run([sys.executable, str(ROOT / "scan_library.py")], capture_output=True, text=True, cwd=ROOT, env=env)
+    check(r.returncode == 0, "the scan runs with no main library" + ("" if r.returncode == 0 else ": " + r.stderr[-200:]))
+    db = sqlite3.connect(nl / "data" / "library.sqlite")
+    check([x[0] for x in db.execute("SELECT rel_path FROM tracks")] == ["@USB9/Album Z/01 - Zed.wav"],
+          "the songs on the drive are indexed")
+    check({x[0] for x in db.execute("SELECT id FROM roots")} == {"USB9"}, "and there is no main library root")
+    shutil.rmtree(nl / "media")
+    (nl / "media").mkdir()
+    r = subprocess.run([sys.executable, str(ROOT / "scan_library.py")], capture_output=True, text=True, cwd=ROOT, env=env)
+    check(r.returncode == 0, "with nothing mounted the scan still ends cleanly")
+    r = subprocess.run([sys.executable, "-c", "import config;print(config.DEFAULT_LIBRARY)"], capture_output=True, text=True,
+                       cwd=ROOT, env=env)
+    check(r.stdout.strip() == "None", "an empty MUSICREC_LIBRARY means no main library (not the current folder)")
     print(f"\nall {len(passed)} checks passed")
     shutil.rmtree(TMP, ignore_errors=True)
 

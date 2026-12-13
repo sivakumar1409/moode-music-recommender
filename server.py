@@ -126,7 +126,7 @@ class State:
         the index records it, and the next reload leaves that drive's songs out (or takes them back)."""
         conn = store.open_lib()
         try:
-            off = drives.refresh_status(conn, config.DEFAULT_LIBRARY if config.DEFAULT_LIBRARY.is_dir() else None)
+            off = drives.refresh_status(conn, config.DEFAULT_LIBRARY if config.DEFAULT_LIBRARY and config.DEFAULT_LIBRARY.is_dir() else None)
         finally:
             conn.close()
         if off != self.offline:

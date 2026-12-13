@@ -17,6 +17,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+import drives
 import config                                           # loads musicrec.env, so this sees the same settings as the services
 
 os.environ["HF_HUB_OFFLINE"] = "1"                       # the services never download anything; prove that works
@@ -40,7 +41,7 @@ def sample_rels(n=5, best_only=True):
     if rows:
         return random.Random(5).sample(rows, min(n, len(rows)))
     out = []
-    for dp, dn, fn in os.walk(config.DEFAULT_LIBRARY):
+    for dp, dn, fn in (os.walk(config.DEFAULT_LIBRARY) if config.DEFAULT_LIBRARY else []):
         out += [str((Path(dp) / f).relative_to(config.DEFAULT_LIBRARY)) for f in fn
                 if Path(f).suffix.lower() in config.AUDIO_EXTS and not f.startswith(".")]
         if len(out) >= 50:
@@ -85,9 +86,12 @@ def check_packages():
 
 def check_library():
     lib = config.DEFAULT_LIBRARY
-    if not lib.is_dir():
+    if lib is None:
+        report("PASS", "no main music folder set: music on mounted drives (USB, NAS) is found automatically")
+    elif not lib.is_dir():
         return report("FAIL", f"music folder not found: {lib}", "set MUSICREC_LIBRARY in musicrec.env")
-    report("PASS", f"music folder readable: {lib}")
+    else:
+        report("PASS", f"music folder readable: {lib}")
     import store
     lc, ec = store.open_lib(), store.open_emb()
     tracks = lc.execute("SELECT COUNT(*) FROM tracks").fetchone()[0]
@@ -127,9 +131,12 @@ def check_model(quick):
     # does THIS machine produce the same numbers the Mac stored? (different library versions could differ)
     try:
         lc, ec = store.open_lib(), store.open_emb()
+        roots = drives.load_roots(lc)
+        if config.DEFAULT_LIBRARY:
+            roots[""] = config.DEFAULT_LIBRARY
         for rel, blob in ec.execute("SELECT rel_path, vec FROM emb WHERE model=? LIMIT 20", (MODEL,)):
-            path = config.DEFAULT_LIBRARY / rel
-            if path.is_file():
+            path = drives.resolve(rel, roots)
+            if path is not None and path.is_file():
                 dur = (lc.execute("SELECT duration FROM tracks WHERE rel_path=?", (rel,)).fetchone() or [0])[0]
                 t0 = time.time()
                 mine = emb.embed(audio.load_windows(path, dur, emb.sr))
