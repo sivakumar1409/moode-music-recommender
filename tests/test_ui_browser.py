@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Drives the page (ui/app.html) in a real headless Chromium against a fake MPD: browse, queue, play, search,
+playlists, pushed updates, tabs. Skipped (exit 0) where Playwright and its browser are not installed.
+
+  pip install playwright && playwright install chromium     # once
+  python tests/test_ui_browser.py
+"""
+import os
+import struct
+import sys
+import tempfile
+import threading
+import time
+import zlib
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+os.environ.update(MUSICREC_DATA=tempfile.mkdtemp(prefix="uidata-"), MUSICREC_ENV="/nonexistent")
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    print("Playwright is not installed: browser test skipped")
+    sys.exit(0)
+import fake_mpd  # noqa: E402
+import player as P  # noqa: E402
+import webui  # noqa: E402
+
+passed = []
+
+
+def check(cond, what):
+    if not cond:
+        raise AssertionError(what)
+    passed.append(what)
+    print("  ok  ", what)
+
+
+def png(w, h, rgb):
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    def ch(t, d):
+        c = struct.pack(">I", len(d)) + t + d
+        return c + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
+
+
+def song(folder, n, title, artist, album):
+    return {"file": f"NAS/Music/{folder}/{n:02d} {title}.flac", "title": title, "artist": artist, "album": album,
+            "albumartist": artist, "track": str(n), "duration": 200.0}
+
+
+def main():
+    songs = [song("Album A", 1, "Alpha", "Ann", "Album A"), song("Album A", 2, "Beta", "Ann", "Album A"),
+             song("Album A", 3, "Gamma", "Ann", "Album A"), song("Album B", 1, "Delta", "Bob", "Album B")]
+    mpd = fake_mpd.FakeMPD(songs, covers={"NAS/Music/Album A": png(300, 300, (200, 80, 60))})
+    _, port = fake_mpd.serve(mpd)
+    pl = P.Player("127.0.0.1", port, moode_web="")
+    pl.start()
+    webui.HOOKS["player"] = pl
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), webui.Handler)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}/"
+
+    def clock():                                   # like MPD: the song advances while playing
+        while True:
+            time.sleep(1)
+            with mpd.cv:
+                if mpd.state == "play":
+                    mpd.elapsed += 1
+    threading.Thread(target=clock, daemon=True).start()
+
+    errs = []
+    with sync_playwright() as p:
+        try:
+            b = p.chromium.launch()
+        except Exception as e:
+            print("no browser available:", str(e)[:100], "-> browser test skipped")
+            return
+        pg = b.new_page(viewport={"width": 1100, "height": 800})
+        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        t0 = time.time()
+        pg.goto(url)
+        pg.wait_for_selector("#dot.ok", timeout=5000)
+        check(time.time() - t0 < 3, "the page loads and connects at once")
+        pg.click("[data-v=library]")
+        pg.wait_for_selector("#lib .row")
+        for name in ("Music", "Album A", "Alpha"):            # NAS > Music > Album A
+            pg.click("#lib .row")
+            pg.wait_for_function(f"document.getElementById('lib').innerText.includes('{name}')")
+        check("Alpha" in pg.inner_text("#lib") and "Gamma" in pg.inner_text("#lib"), "browsing folders down to songs")
+        pg.click("#lib .row")
+        pg.wait_for_selector("#sheet button")
+        pg.click("#sheet button:has-text('Add to queue')")
+        pg.click("[data-v=player]")
+        pg.wait_for_selector("#queue .row")
+        check("Alpha" in pg.inner_text("#queue"), "a song added from the library shows in the queue (pushed, no reload)")
+        pg.click("#queue .row")
+        pg.wait_for_function("document.getElementById('ttl').textContent==='Alpha'")
+        check(pg.inner_text("#bplay") == "⏸", "playing: the button shows pause")
+        t1 = pg.inner_text("#tel")
+        time.sleep(2.3)
+        check(pg.inner_text("#tel") != t1, "the time moves on by itself between updates")
+        pg.click("#bplay")
+        pg.wait_for_function("document.getElementById('bplay').textContent==='▶'")
+        check(mpd.state == "pause", "pause reaches the player")
+        pg.click("#mrandom")
+        pg.wait_for_function("document.getElementById('mrandom').classList.contains('on')")
+        check(mpd.opts["random"] == 1, "shuffle toggles")
+        check(pg.evaluate("document.getElementById('art').naturalWidth") == 300, "cover art shows")
+        with mpd.cv:
+            mpd.volume = 33
+            mpd.emit("mixer")
+        pg.wait_for_function("document.getElementById('vol').value==='33'")
+        check(True, "a volume change made elsewhere shows up on the page")
+        with mpd.cv:
+            mpd.fixed_volume = True
+            mpd.emit("mixer")
+        pg.wait_for_function("document.getElementById('volrow').style.display==='none'")
+        check("fixed" in pg.inner_text("#fixedvol").lower(), "a fixed-volume player hides the slider and says so")
+        pg.click("[data-v=library]")
+        pg.fill("#q", "Delt")
+        pg.wait_for_function("document.getElementById('lib').innerText.includes('Delta')")
+        check(True, "search")
+        pg.fill("#q", "")
+        pg.click("[data-v=player]")
+        pg.click("#qsave")
+        pg.wait_for_selector("#askin")
+        pg.fill("#askin", "Evening")
+        pg.click("#askok")
+        pg.click("[data-v=playlists]")
+        pg.wait_for_selector("#pl .row")
+        check("Evening" in pg.inner_text("#pl"), "save the queue as a playlist")
+        pg.click("[data-v=rec]")
+        pg.wait_for_function("document.getElementById('recf').getAttribute('src')==='/status'")
+        pg.click("[data-v=player]")
+        check(pg.get_attribute("#recf", "src") is None, "the recommender page stops running when you leave its tab")
+        pg.set_viewport_size({"width": 390, "height": 800})
+        pg.click("[data-v=library]")
+        check(pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "no sideways scrolling on a phone")
+        pg.click("[data-v=player]")
+        check(pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "and on the player")
+        # the player goes away and comes back
+        pg.screenshot(path=os.path.join(tempfile.gettempdir(), "player_mobile.png"))
+        b.close()
+    check(not errs, "no errors in the browser console" + (": " + "; ".join(errs[:3]) if errs else ""))
+    print(f"\nall {len(passed)} checks passed")
+
+
+if __name__ == "__main__":
+    main()

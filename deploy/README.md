@@ -211,3 +211,11 @@ Besides `--library`, the scan looks at every drive that is mounted under `/media
 - **Keep it somewhere else:** `--data DIR` puts the data in DIR (for example on a USB disk, which survives an SD-card failure); an existing one there is used.
 - **Restore:** `musicrec restore FILE.zip` (or `sudo bash install.sh --restore FILE.zip`) adds the databases that are missing. A database that already exists is never replaced or merged; to replace one on purpose, move it away yourself first.
 - Copying from your Mac with rsync: use `--ignore-existing`, so nothing already on the Pi is overwritten.
+
+## The player page
+
+`http://<pi>:8780/` is now a player: **Player** (now playing, seek, volume, shuffle/repeat/single/consume, the queue with the recommender's songs marked), **Library** (folders, artists, albums, search; play, play next, add, "start radio from this song"), **Playlists** (save the queue, load, rename, delete, add songs) and **Recommender** (the status page, also at `/status`). It talks to moOde's MPD directly, so it works while moOde's own page is slow.
+
+It is one page that loads once: after that it only calls small API routes (`/api/player/...`), and changes made anywhere (moOde's own page, a phone app, the helper) are pushed to it over a single event stream, so nothing polls. A reload costs a "304 Not Modified". It needs `MPD_HOST` to be set; without it the Player tabs say so.
+
+Output device, volume type and NAS mounting come in a later step and will use moOde's own interfaces.

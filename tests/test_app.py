@@ -71,8 +71,10 @@ def main():
     check(code == 200 and json.loads(body)["songs"] > 1000, "/health reports the loaded songs")
     code, body = call("/next", {"context": start[:2], "k": 2})
     check(code == 200 and len(json.loads(body)["tracks"]) == 2, "/next answers on the same port")
-    code, body = call("/")
+    code, body = call("/status")
     check(code == 200 and b"Music recommender" in body, "the control page is served on the same port")
+    code, body = call("/")
+    check(code == 200 and b"moOde player" in body, "and the player page is the home page")
     code, _ = call("/api/embed/start", {})
     check(code == 403, "the page's start/stop calls refuse requests that do not come from the page")
 

@@ -29,6 +29,7 @@ from http.server import ThreadingHTTPServer
 import config
 import logsetup
 import moode_helper
+import player as player_mod
 import server
 import taste
 import webui
@@ -54,6 +55,13 @@ def build(args):
     else:
         log.info("MPD_HOST is not set: the moOde helper is off (recommender and control page only)")
 
+    player = None
+    if args.mpd_host:
+        player = player_mod.Player(args.mpd_host, args.mpd_port, args.mpd_password,
+                                   pathmap=moode_helper.PathMap(args.mpd_prefix), suggest=state.suggest,
+                                   rec_ids=(lambda: helper.added_ids) if helper else None)
+        player.start()
+
     def server_info():
         h = server.api_health(state)
         return {"running": True, "ok": h["ok"], "songs": h["songs"], "model": h["model"]}
@@ -72,7 +80,7 @@ def build(args):
         return False, f"Reload failed: {out.get('error')}"
 
     webui.HOOKS.update(server=server_info, helper=helper_info, reload=reload_info, learning=state.learning_info,
-                       learning_toggle=lambda on: (taste.set_enabled(on), state.refresh_taste()))
+                       learning_toggle=lambda on: (taste.set_enabled(on), state.refresh_taste()), player=player)
 
     class Handler(webui.Handler):
         def do_GET(self):

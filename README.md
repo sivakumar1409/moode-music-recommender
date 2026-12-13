@@ -14,6 +14,7 @@ and, later, what you actually play and skip.
 | `selftest.py` | Checks that need no AI model (audio decoding, fake-embedding end-to-end run). |
 
 | `update.py` | One scheduled job: scan, and embed only if something is new. Skips while music plays and stops at once if music starts. |
+| `player.py`, `ui/app.html` | The player page (home page, port 8780): now playing, queue, browse folders/artists/albums, search, playlists, cover art, "more like this". One page that loads once; updates are pushed to it. |
 | `drives.py` | Finds other mounted drives (USB disks, NAS shares), tracks which are online, and names their songs `@drive/path`. |
 | `backup_data.py`, `restore_data.py` | Download your data as a zip (control page or `musicrec backup`); restore adds only what is missing, never overwrites. |
 | `eventlog.py` | Full listening record in `data/events.sqlite`: every play, skip, pause, seek, queue change, and each recommendation with its top-20 candidates and score parts. |

@@ -20,8 +20,11 @@ systemd, or without the sudo rule install.sh adds, it is started directly. Stopp
 embedded song was already saved, so the next run carries on.
 """
 import fcntl
+import gzip
+import hashlib
 import json
 import os
+import queue as pyqueue
 import re
 import shutil
 import signal
@@ -34,12 +37,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import backup_data
 import config
 import drives
 import eventlog
 import logsetup
+import player as player_mod
 import store
 
 ROOT = config.ROOT
@@ -235,7 +240,10 @@ def helper_info():
 
 # musicrec_app.py runs the recommender and the helper inside this same process and plugs in direct versions of
 # these three, so the page needs no HTTP round trip to itself and no process lookup.
-HOOKS = {"server": server_info, "helper": helper_info, "reload": None, "learning": None, "learning_toggle": None}
+UI_DIR = Path(__file__).resolve().parent / "ui"
+_static_cache = {}
+HOOKS = {"server": server_info, "helper": helper_info, "reload": None, "learning": None, "learning_toggle": None,
+         "player": None}
 
 
 def status():
@@ -481,13 +489,96 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
+    def _static(self, name):
+        """The page app (ui/<name>): loaded once, then cached by the browser (ETag), gzip when the browser accepts it."""
+        f = UI_DIR / name
+        try:
+            st = f.stat()
+        except OSError:
+            return self._send(404, {"error": "not_found"})
+        hit = _static_cache.get(name)
+        if not hit or hit[0] != st.st_mtime_ns:
+            raw = f.read_bytes()
+            hit = _static_cache[name] = (st.st_mtime_ns, raw, gzip.compress(raw, 6),
+                                         '"' + hashlib.sha1(raw).hexdigest()[:16] + '"')
+        _, raw, gz, etag = hit
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.end_headers()
+            return
+        use_gz = "gzip" in (self.headers.get("Accept-Encoding") or "")
+        body = gz if use_gz else raw
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "no-cache")           # always checked, but a 304 costs nothing
+        if use_gz:
+            self.send_header("Content-Encoding", "gzip")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _stream(self):
+        """Server-sent events: the page hears about every change (status, queue, playlists) the moment it happens."""
+        pl = HOOKS["player"]
+        if pl is None:
+            return self._send(503, {"message": "the player is not set up (MPD_HOST is empty)"})
+        q = pl.hub.subscribe()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+
+            def write(event, data):
+                self.wfile.write(f"event: {event}\ndata: {json.dumps(data)}\n\n".encode())
+                self.wfile.flush()
+            try:
+                write("hello", pl.state())
+            except Exception:
+                write("offline", {"connected": False})
+            while True:
+                try:
+                    event, data = q.get(timeout=15)
+                except pyqueue.Empty:
+                    self.wfile.write(b": keepalive\n\n")                # also notices a page that went away
+                    self.wfile.flush()
+                    continue
+                write(event, data)
+        except (BrokenPipeError, ConnectionError, OSError):
+            pass
+        finally:
+            pl.hub.unsubscribe(q)
+
+    def _player(self, method, body=None):
+        url = urllib.parse.urlparse(self.path)
+        name = url.path[len("/api/player/"):]
+        code, payload, ctype = player_mod.handle(HOOKS["player"], method, name, url.query, body or {})
+        if isinstance(payload, bytes):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "max-age=3600")
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        self._send(code, payload, ctype)
+
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
+        if url.path == "/api/player/stream":
+            return self._stream()
+        if url.path.startswith("/api/player/"):
+            return self._player("GET")
+        if url.path in ("/", "/index.html"):
+            return self._static("app.html")
+        if url.path == "/status":
+            return self._send(200, PAGE, "text/html")
         if url.path == "/api/download":
             what = urllib.parse.parse_qs(url.query).get("what", ["listening"])[0]
             return self._download("all" if what == "all" else "listening")
-        if self.path in ("/", "/index.html"):
-            return self._send(200, PAGE, "text/html")
         if self.path == "/api/status":
             return self._send(200, status())
         self._send(404, {"error": "not_found"})
@@ -500,6 +591,8 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length) or b"{}")
         except (ValueError, json.JSONDecodeError):
             body = {}
+        if self.path.startswith("/api/player/"):
+            return self._player("POST", body if isinstance(body, dict) else {})
         if self.path == "/api/embed/start":
             ok, msg = start_embedding(bool(body.get("force")))
         elif self.path == "/api/embed/stop":
