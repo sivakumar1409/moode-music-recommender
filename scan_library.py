@@ -58,7 +58,10 @@ def ffprobe_info(path):
 def read_one(args):
     root, rel, db_rel = args          # rel = path inside the drive; db_rel = the song's name in the index
     path = root / rel
-    st = path.stat()
+    try:
+        st = path.stat()
+    except OSError:                    # moved or deleted while the scan was running, or a name the share cannot serve
+        return None
     duration, tags = 0.0, {}
     if mutagen is not None and path.suffix.lower() not in (".dff", ".dsf"):
         try:
@@ -227,12 +230,18 @@ def main():
 
     cols = "rel_path fmt size mtime duration title artist album genre year dup_key".split()
     with ThreadPoolExecutor(args.workers) as ex:
+        skipped = 0
         for i, rec in enumerate(ex.map(read_one, todo), 1):
+            if rec is None:
+                skipped += 1
+                continue
             conn.execute(f"INSERT OR REPLACE INTO tracks({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                          [rec[c] for c in cols])
             if i % 500 == 0:
                 conn.commit()
-                print(f"  read {i}/{len(todo)}")
+                print(f"  read {i}/{len(todo)}", flush=True)
+        if skipped:
+            print(f"  {skipped} files could not be read (moved or deleted during the scan?); the next scan tries them again")
     purged = drives.purge(conn, now, st["missing_days"])
     if any(purged.values()):
         print("dropped from the index after being away too long: " + ", ".join(f"{k} {v}" for k, v in purged.items()

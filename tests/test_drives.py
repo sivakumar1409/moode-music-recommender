@@ -255,6 +255,10 @@ def main():
     check([x[0] for x in db.execute("SELECT rel_path FROM tracks")] == ["@Nas/Album Y/01 - Why.wav"],
           "its songs are named @Nas/... like the Pi's")
     check(db.execute("SELECT missing_since FROM roots WHERE id='Nas'").fetchone()[0] is None, "and it counts as online")
+    print("a file that vanishes during the scan")
+    import scan_library
+    check(scan_library.read_one((TMP, "no/such/file.wav", "@x/no/such/file.wav")) is None,
+          "is skipped instead of stopping the scan")
     print(f"\nall {len(passed)} checks passed")
     shutil.rmtree(TMP, ignore_errors=True)
 
