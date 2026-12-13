@@ -216,3 +216,13 @@ Besides `--library`, the scan looks at every drive that is mounted under `/media
 ## Troubleshooting: "No space left on device" while installing
 
 On a Pi, plain `pip install torch` downloads several GB of NVIDIA CUDA packages that a Pi cannot use, and unpacks them into `/tmp`, which on moOde lives in memory. `install.sh` avoids both: it installs the small CPU-only PyTorch and gives pip a temporary folder on the disk. If an earlier run left a half-finished `.venv` full of NVIDIA packages, the installer removes it and starts again.
+
+## Embedding the NAS on a faster computer
+
+Embedding is slow on a Pi (about 7 s per song). You can do it on a laptop and bring the result over. On the laptop, with the NAS mounted (for example at `/Volumes/Nas`), expose it under the same name the Pi uses (`Nas`) and use a separate data folder, so the laptop's own data is untouched:
+
+    mkdir -p ~/nas-link && ln -s /Volumes/Nas ~/nas-link/Nas
+    export MUSICREC_DATA=$HOME/nas-embed-data MUSICREC_LIBRARY="" MUSICREC_DRIVE_DIRS=$HOME/nas-link MUSICREC_REQUIRE_MOUNT=0
+    python scan_library.py && python embed.py --model clap
+
+Copy `~/nas-embed-data/embeddings.sqlite` to the Pi, then on the Pi: `musicrec merge FILE.sqlite --model clap`. It only adds songs that are missing and never overwrites. Run `musicrec update` afterwards to embed whatever is left.

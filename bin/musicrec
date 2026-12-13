@@ -16,6 +16,7 @@ print("songs embedded:        ", ec.execute("select count(*) from emb").fetchone
 PY
            ;;
   backup)  exec "$PY" backup_data.py "$@" ;;      # musicrec backup [--all] [--out FILE.zip]
+  merge)   exec "$PY" merge_embeddings.py "$@" ;;      # musicrec merge FILE.sqlite  (adds embeddings made elsewhere; never overwrites)
   restore) exec "$PY" restore_data.py "$@" ;;     # musicrec restore FILE.zip  (never overwrites existing data)
   logs)    # the detailed program log (7 days kept, files in data/logs); "musicrec logs update" shows the embedder's log
            D="$(cd "$(dirname "$0")/.." && pwd)/data"
