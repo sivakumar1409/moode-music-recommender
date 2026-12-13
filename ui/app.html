@@ -82,6 +82,14 @@ main{max-width:1100px;margin:0 auto;padding:12px 12px 120px}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:90px;background:#222;color:#fff;padding:10px 16px;border-radius:10px;z-index:30;display:none;max-width:90vw}
 iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);background:var(--panel)}
 .skeleton{color:var(--dim);padding:20px;text-align:center}
+.row{transition:background .08s}.row:active{background:var(--panel2)}
+.sk{display:flex;align-items:center;gap:10px;padding:8px 6px;min-height:52px;border-bottom:1px solid var(--line)}
+.sk:last-child{border-bottom:0}
+.sk i{display:block;height:12px;border-radius:6px;background:linear-gradient(100deg,var(--panel2) 30%,var(--line) 50%,var(--panel2) 70%) 0 0/200% 100%;animation:shim 1.1s linear infinite}
+.sk .a{width:26px;height:26px;border-radius:6px;flex:none}.sk .b{flex:1;min-width:0}
+.spin{display:inline-block;width:13px;height:13px;border:2px solid #fff8;border-top-color:transparent;border-radius:50%;animation:rot .7s linear infinite;vertical-align:-2px;margin-right:8px}
+@keyframes rot{to{transform:rotate(360deg)}}
+#recload{display:none}
 </style>
 </head>
 <body>
@@ -101,7 +109,7 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
     <div class="grid">
       <div class="card">
         <img id="art" alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
-        <div class="title" id="ttl">Nothing playing</div>
+        <div class="title busy" id="ttl">Connecting…</div>
         <div class="sub" id="art2">&nbsp;</div>
         <div class="sub" id="alb">&nbsp;</div>
         <div style="margin-top:10px"><input type="range" id="seek" min="0" max="1000" value="0"></div>
@@ -125,7 +133,7 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
           <button id="qshuf">Shuffle</button>
           <button id="qclear">Clear</button>
         </div>
-        <div class="list" id="queue"><div class="skeleton">Loading…</div></div>
+        <div class="list" id="queue"></div>
       </div>
     </div>
   </section>
@@ -134,15 +142,15 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
     <div class="bar"><input type="search" id="q" placeholder="Search songs, artists, albums…" class="grow" autocomplete="off"></div>
     <div class="seg" id="libmode"><button data-m="folders" class="on">Folders</button><button data-m="artists">Artists</button><button data-m="albums">Albums</button></div>
     <div id="libhead"></div>
-    <div class="card"><div class="list" id="lib"><div class="skeleton">Loading…</div></div></div>
+    <div class="card"><div class="list" id="lib"></div></div>
   </section>
 
   <section id="v-playlists" class="view">
     <div id="plhead" class="bar"></div>
-    <div class="card"><div class="list" id="pl"><div class="skeleton">Loading…</div></div></div>
+    <div class="card"><div class="list" id="pl"></div></div>
   </section>
 
-  <section id="v-rec" class="view"><iframe id="recf" title="Recommender"></iframe></section>
+  <section id="v-rec" class="view"><div id="recload" class="empty"><span class="spin" style="border-color:var(--dim);border-top-color:transparent"></span>Loading the recommender…</div><iframe id="recf" title="Recommender"></iframe></section>
 </main>
 
 <div id="mini">
@@ -163,13 +171,14 @@ const base=p=>p.split("/").pop();
 
 /* ---------------------------------------------------------------- api */
 let toastT=0;
-function toast(msg,bad){const t=$("toast");t.textContent=msg;t.style.display="block";t.style.background=bad?"#7a1f1f":"#222";clearTimeout(toastT);toastT=setTimeout(()=>t.style.display="none",bad?4500:2200)}
-async function api(path,body){
+function toast(msg,bad,spin){const t=$("toast");t.innerHTML=(spin?'<span class="spin"></span>':"")+esc(msg);t.style.display="block";t.style.background=bad?"#7a1f1f":"#222";clearTimeout(toastT);toastT=setTimeout(()=>t.style.display="none",spin?30000:bad?4500:2200)}
+function hideToast(){clearTimeout(toastT);$("toast").style.display="none"}
+async function api(path,body,quiet){
   const opt=body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"musicrec-ui"},body:JSON.stringify(body)};
   let r;
-  try{r=await fetch("/api/player/"+path,opt)}catch(e){toast("No connection to the page server",true);throw e}
+  try{r=await fetch("/api/player/"+path,opt)}catch(e){if(!quiet)toast("No connection to the page server",true);throw e}
   let j={};try{j=await r.json()}catch(e){}
-  if(!r.ok){toast(j.message||("Error "+r.status),true);const e=new Error(j.message||r.status);e.status=r.status;throw e}
+  if(!r.ok){if(!quiet)toast(j.message||("Error "+r.status),true);const e=new Error(j.message||r.status);e.status=r.status;throw e}
   return j;
 }
 /* the controls react at once; the real state arrives a moment later over the event stream and corrects anything */
@@ -181,7 +190,27 @@ function optimistic(c){
   else if(c==="next"||c==="prev"||c==="playid")busy(true);
 }
 const cmd=(c,x)=>{optimistic(c);return api("cmd",Object.assign({cmd:c},x||{})).catch(()=>{busy(false);if(S)applyState(S)})};
-const qact=(a,x,msg)=>api("queue",Object.assign({action:a},x||{})).then(r=>{if(msg)toast(msg);return r}).catch(()=>{});
+const WORK={add:"Adding…",addplay:"Starting…",replace:"Loading…",playnext:"Adding…",remove:"Removing…",clear:"Clearing…",shuffle:"Shuffling…",move:"Moving…"};
+const qact=(a,x,msg)=>{toast(WORK[a]||"Working…",false,true);return api("queue",Object.assign({action:a},x||{})).then(r=>{if(msg)toast(msg);else hideToast();return r}).catch(()=>{})};
+
+/* ---- loading rules for every list: show what we already have at once, refresh quietly in the background,
+   never let a slow old answer overwrite a newer one, and say so (with a retry) when something fails */
+const cache=new Map(),seq={};
+const skel=n=>Array.from({length:n||7},(_,i)=>`<div class="sk"><i class="a"></i><div class="b"><i style="width:${55+(i*17)%35}%"></i><i style="width:${30+(i*23)%25}%;height:9px;margin-top:7px"></i></div></div>`).join("");
+function cput(p,r){cache.set(p,r);if(cache.size>150)cache.delete(cache.keys().next().value)}
+async function swr(key,path,onData,onLoading,onError){
+  const my=seq[key]=(seq[key]||0)+1;
+  const hit=cache.get(path);
+  if(hit)onData(hit);else onLoading();
+  try{
+    const r=await api(path,undefined,true);
+    if(seq[key]!==my)return;
+    if(!hit||JSON.stringify(hit)!==JSON.stringify(r)){cput(path,r);onData(r)}else cput(path,r);
+  }catch(e){if(seq[key]===my&&!hit)onError(e)}
+}
+function prefetch(path){if(cache.has(path))return;api(path,undefined,true).then(r=>cput(path,r)).catch(()=>{})}
+function dropPl(){for(const k of[...cache.keys()])if(k.startsWith("playlists"))cache.delete(k)}
+function failBox(el,retry){el.innerHTML='<div class="empty">Could not load this.<br><br><button class="retry">Try again</button></div>';el.querySelector(".retry").onclick=retry}
 
 /* ---------------------------------------------------------------- state */
 let S=null,Sat=0,queue=[],queueLoaded=false,seeking=false,artUri=null,showAll=false;
@@ -247,11 +276,11 @@ function setConn(ok){
 let es,qT=0;
 function connect(){
   es=new EventSource("/api/player/stream");
-  es.addEventListener("hello",e=>{applyState(JSON.parse(e.data));loadQueue()});
+  es.addEventListener("hello",e=>{applyState(JSON.parse(e.data));loadQueue();setTimeout(()=>{prefetch("browse?path=");prefetch("playlists")},400)});
   es.addEventListener("status",e=>applyState(JSON.parse(e.data)));
   es.addEventListener("queue",()=>{clearTimeout(qT);qT=setTimeout(loadQueue,80)});
-  es.addEventListener("playlists",()=>{if(curView==="playlists")loadPlaylists(plOpen)});
-  es.addEventListener("library",()=>{if(curView==="library"&&!searching)libReload()});
+  es.addEventListener("playlists",()=>{dropPl();if(curView==="playlists")loadPlaylists(plOpen)});
+  es.addEventListener("library",()=>{cache.clear();if(curView==="library"&&!searching)libReload()});
   es.addEventListener("offline",()=>setConn(false));
   es.onerror=()=>setConn(false);
 }
@@ -292,7 +321,8 @@ function markCurrent(){
 $("queue").addEventListener("click",e=>{
   const mo=e.target.closest("[data-more]");
   if(mo){e.stopPropagation();return queueMenu(queue[+mo.dataset.more])}
-  const r=e.target.closest(".row");if(r&&r.dataset.i!=null)cmd("playid",{id:queue[+r.dataset.i].id});
+  const r=e.target.closest(".row");
+  if(r&&r.dataset.i!=null){for(const x of $("queue").children)x.classList&&x.classList.remove("cur");r.classList.add("cur");cmd("playid",{id:queue[+r.dataset.i].id})}
 });
 function queueMenu(s){
   sheet(s.title,[
@@ -300,12 +330,12 @@ function queueMenu(s){
     {t:"Play next",f:()=>{const cur=S&&S.pos!=null?S.pos:-1;qact("move",{id:s.id,to:cur+(s.pos>cur?1:0)})}},
     {t:"More like this",f:()=>similar(s.uri,false)},
     {t:"Add to playlist…",f:()=>pickPlaylist([s.uri])},
-    {t:"Remove from queue",danger:true,f:()=>qact("remove",{ids:[s.id]})},
+    {t:"Remove from queue",danger:true,f:()=>{queue=queue.filter(x=>x.id!==s.id);renderQueue();qact("remove",{ids:[s.id]}).then(r=>{if(r===undefined)loadQueue()})}},
   ]);
 }
 $("qjump").onclick=()=>{if(!S||S.pos==null)return;showAll=true;renderQueue();const r=$("queue").querySelector(".row.cur");if(r)r.scrollIntoView({block:"center",behavior:"smooth"})};
 $("qshuf").onclick=()=>qact("shuffle",{},"Queue shuffled");
-$("qclear").onclick=()=>{if(queue.length)sheet("Clear the queue?",[{t:"Clear "+queue.length+" songs",danger:true,f:()=>qact("clear")}])};
+$("qclear").onclick=()=>{if(queue.length)sheet("Clear the queue?",[{t:"Clear "+queue.length+" songs",danger:true,f:()=>{queue=[];renderQueue();qact("clear").then(r=>{if(r===undefined)loadQueue()})}}])};
 $("qsave").onclick=async()=>{
   if(!queue.length)return toast("The queue is empty");
   const name=await ask("Save the queue as a playlist","Playlist name");if(!name)return;
@@ -313,6 +343,7 @@ $("qsave").onclick=async()=>{
   catch(e){if(e.status===409)sheet(e.message,[{t:"Replace it",danger:true,f:()=>api("playlist",{action:"save",name,replace:true}).then(()=>toast("Replaced “"+name+"”")).catch(()=>{})}])}
 };
 function similar(uri,play){
+  toast("Finding similar songs…",false,true);
   api("similar",{uri,play,next:true}).then(r=>toast(r.added?`Added ${r.added} similar songs after this one`:"No similar songs found")).catch(()=>{});
 }
 
@@ -388,32 +419,34 @@ function crumbs(){
     const t=libStack.map((x,i)=>`<button data-up="${i}">${esc(x.label)}</button>`).join(" › ");
     h.innerHTML=libStack.length?`<div class="crumbs"><button data-up="-1">${libMode==="artists"?"Artists":"Albums"}</button> › ${t}</div>`:"";
     h.querySelectorAll("[data-up]").forEach(b=>b.onclick=()=>{libStack=libStack.slice(0,+b.dataset.up+1);libReload()});
-    if(libStack.length&&libStack[libStack.length-1].kind==="album")h.innerHTML+=`<div class="bar"><button class="primary" id="hplay">▶ Play album</button><button id="hadd">Add to queue</button></div>`,
+    if(libStack.length&&!libBusy&&libStack[libStack.length-1].kind==="album")h.innerHTML+=`<div class="bar"><button class="primary" id="hplay">▶ Play album</button><button id="hadd">Add to queue</button></div>`,
       $("hplay").onclick=()=>qact("replace",{uris:libItems.map(x=>x.uri)},"Playing album"),$("hadd").onclick=()=>qact("add",{uris:libItems.map(x=>x.uri)},"Added to the queue");
   }
 }
-async function browse(path){
-  libStack=path?[path]:[];
-  try{
-    const r=await api("browse?path="+encodeURIComponent(path));
-    libItems=[...r.dirs.map(d=>({k:"dir",uri:d.uri,name:d.name})),...r.playlists.map(p=>({k:"pl",name:"Playlist: "+p.name,plname:p.name})),...r.files.map(f=>Object.assign({k:"song"},f))];
-  }catch(e){libItems=[]}
-  crumbs();libRows();
+let libBusy=false;
+function browse(path){
+  libStack=path?[path]:[];libBusy=false;
+  crumbs();                                                   // the path shows at once, before the folder's content arrives
+  swr("lib","browse?path="+encodeURIComponent(path),r=>{
+    libItems=[...r.dirs.map(d=>({k:"dir",uri:d.uri,name:d.name})),...r.playlists.map(q=>({k:"pl",name:"Playlist: "+q.name,plname:q.name})),...r.files.map(f=>Object.assign({k:"song"},f))];
+    libRows();
+  },()=>{$("lib").innerHTML=skel(8)},()=>failBox($("lib"),()=>browse(path)));
 }
-async function libReload(){
+function libReload(){
   if(searching)return;
   if(libMode==="folders")return browse(libStack.length?libStack[0]:"");
-  try{
-    if(!libStack.length){
-      if(libMode==="artists"){const r=await api("library?kind=artists");libItems=r.artists.map(n=>({k:"artist",name:n}))}
-      else{const r=await api("library?kind=albums");libItems=r.albums.map(n=>({k:"album",name:n}))}
-    }else{
-      const last=libStack[libStack.length-1];
-      if(last.kind==="artist"){const r=await api("library?kind=albums&artist="+encodeURIComponent(last.label));libItems=r.albums.map(n=>({k:"album",name:n,artist:last.label}))}
-      else{const r=await api("library?kind=tracks&album="+encodeURIComponent(last.label)+(last.artist?"&artist="+encodeURIComponent(last.artist):""));libItems=r.songs.map(f=>Object.assign({k:"song"},f))}
-    }
-  }catch(e){libItems=[]}
-  crumbs();libRows();
+  let path,map;
+  if(!libStack.length){
+    if(libMode==="artists"){path="library?kind=artists";map=r=>r.artists.map(n=>({k:"artist",name:n}))}
+    else{path="library?kind=albums";map=r=>r.albums.map(n=>({k:"album",name:n}))}
+  }else{
+    const last=libStack[libStack.length-1];
+    if(last.kind==="artist"){path="library?kind=albums&artist="+encodeURIComponent(last.label);map=r=>r.albums.map(n=>({k:"album",name:n,artist:last.label}))}
+    else{path="library?kind=tracks&album="+encodeURIComponent(last.label)+(last.artist?"&artist="+encodeURIComponent(last.artist):"");map=r=>r.songs.map(f=>Object.assign({k:"song"},f))}
+  }
+  libBusy=!cache.has(path);
+  crumbs();
+  swr("lib",path,r=>{libItems=map(r);libBusy=false;crumbs();libRows()},()=>{$("lib").innerHTML=skel(8)},()=>failBox($("lib"),libReload));
 }
 $("libmode").addEventListener("click",e=>{
   const b=e.target.closest("[data-m]");if(!b)return;
@@ -431,43 +464,53 @@ $("lib").addEventListener("click",e=>{
   if(it.k==="artist"){libStack=[{kind:"artist",label:it.name}];return libReload()}
   if(it.k==="album"){libStack=libStack.concat([{kind:"album",label:it.name,artist:it.artist||""}]);return libReload()}
 });
+$("lib").addEventListener("pointerdown",e=>{                // start loading a folder as the finger goes down, not when it lifts
+  const row=e.target.closest(".row");if(!row||e.target.closest("[data-more]"))return;
+  const it=libItems[+row.dataset.i];if(it&&it.k==="dir")prefetch("browse?path="+encodeURIComponent(it.uri));
+});
 $("q").addEventListener("input",()=>{
   clearTimeout(searchT);
   const v=$("q").value.trim();
-  if(v.length<2){if(searching){searching=false;libReload()}return}
-  searchT=setTimeout(async()=>{
-    searching=true;$("libhead").innerHTML="";
-    try{const r=await api("search?q="+encodeURIComponent(v));libItems=r.songs.map(f=>Object.assign({k:"song"},f));
-      if(!libItems.length)$("lib").innerHTML='<div class="empty">No songs match “'+esc(v)+'”.</div>';else libRows();
-      if(r.truncated)toast("Showing the first 500 matches")}catch(e){}
-  },300);
+  if(v.length<2){if(searching){searching=false;seq.lib=(seq.lib||0)+1;libReload()}return}
+  const path="search?q="+encodeURIComponent(v);
+  searching=true;$("libhead").innerHTML="";
+  if(!cache.has(path))$("lib").innerHTML=skel(6);              // reacts to the first keystroke, not after the pause
+  searchT=setTimeout(()=>swr("lib",path,r=>{
+    libItems=r.songs.map(f=>Object.assign({k:"song"},f));
+    if(!libItems.length)$("lib").innerHTML='<div class="empty">No songs match “'+esc(v)+'”.</div>';else libRows();
+    if(r.truncated)toast("Showing the first 500 matches");
+  },()=>{},()=>failBox($("lib"),()=>$("q").dispatchEvent(new Event("input")))),250);
 });
 
 /* ---------------------------------------------------------------- playlists */
 let plOpen=null,plSongs=[];
-async function loadPlaylists(name){
+function loadPlaylists(name){
   plOpen=name||null;
-  try{
-    if(!plOpen){
-      const r=await api("playlists");
-      $("plhead").innerHTML=`<b class="grow">Playlists</b><button id="plnew">Save queue as playlist</button>`;
-      $("plnew").onclick=()=>$("qsave").onclick();
-      $("pl").innerHTML=r.playlists.length?r.playlists.map((p,i)=>`<div class="row" data-n="${esc(p.name)}"><span class="ic">🎶</span><div class="t"><div>${esc(p.name)}</div></div><button class="more" data-pm="${esc(p.name)}">⋯</button></div>`).join(""):'<div class="empty">No playlists yet. Use “Save queue as playlist”.</div>';
-    }else{
-      const r=await api("playlists?name="+encodeURIComponent(plOpen));plSongs=r.songs;
-      $("plhead").innerHTML=`<button id="plback">‹ Playlists</button><b class="grow">${esc(plOpen)} (${plSongs.length})</b><button class="primary" id="plplay">▶ Play</button><button id="pladd">Add to queue</button><button id="plmore">⋯</button>`;
+  if(!plOpen){
+    $("plhead").innerHTML=`<b class="grow">Playlists</b><button id="plnew">Save queue as playlist</button>`;
+    $("plnew").onclick=()=>$("qsave").onclick();
+    swr("pl","playlists",r=>{
+      $("pl").innerHTML=r.playlists.length?r.playlists.map(p=>`<div class="row" data-n="${esc(p.name)}"><span class="ic">🎶</span><div class="t"><div>${esc(p.name)}</div></div><button class="more" data-pm="${esc(p.name)}">⋯</button></div>`).join(""):'<div class="empty">No playlists yet. Use “Save queue as playlist”.</div>';
+    },()=>{$("pl").innerHTML=skel(5)},()=>failBox($("pl"),()=>loadPlaylists(null)));
+  }else{
+    const nm=plOpen;
+    $("plhead").innerHTML=`<button id="plback">‹ Playlists</button><b class="grow">${esc(nm)}</b>`;   // the name shows at once
+    $("plback").onclick=()=>loadPlaylists(null);
+    swr("pl","playlists?name="+encodeURIComponent(nm),r=>{
+      plSongs=r.songs;
+      $("plhead").innerHTML=`<button id="plback">‹ Playlists</button><b class="grow">${esc(nm)} (${plSongs.length})</b><button class="primary" id="plplay">▶ Play</button><button id="pladd">Add to queue</button><button id="plmore">⋯</button>`;
       $("plback").onclick=()=>loadPlaylists(null);
-      $("plplay").onclick=()=>api("playlist",{action:"load",name:plOpen,mode:"replace",play:true}).then(()=>toast("Playing")).catch(()=>{});
-      $("pladd").onclick=()=>api("playlist",{action:"load",name:plOpen,mode:"append"}).then(()=>toast("Added to the queue")).catch(()=>{});
-      $("plmore").onclick=()=>plMenu(plOpen);
-      $("pl").innerHTML=plSongs.length?plSongs.map((s,i)=>songRow(s,i,{num:i+1})).join(""):'<div class="empty">This playlist is empty.</div>';
-    }
-  }catch(e){plOpen=null}
+      $("plplay").onclick=()=>{toast("Loading…",false,true);api("playlist",{action:"load",name:nm,mode:"replace",play:true}).then(()=>toast("Playing")).catch(()=>{})};
+      $("pladd").onclick=()=>{toast("Adding…",false,true);api("playlist",{action:"load",name:nm,mode:"append"}).then(()=>toast("Added to the queue")).catch(()=>{})};
+      $("plmore").onclick=()=>plMenu(nm);
+      $("pl").innerHTML=plSongs.length?plSongs.map((x,i)=>songRow(x,i,{num:i+1})).join(""):'<div class="empty">This playlist is empty.</div>';
+    },()=>{plSongs=[];$("pl").innerHTML=skel(6)},()=>failBox($("pl"),()=>loadPlaylists(nm)));
+  }
 }
 function plMenu(name){
   sheet(name,[
-    {t:"Rename…",f:async()=>{const n=await ask("Rename playlist","New name",name);if(n&&n!==name)api("playlist",{action:"rename",name,to:n}).then(()=>{toast("Renamed");loadPlaylists(plOpen?n:null)}).catch(()=>{})}},
-    {t:"Delete playlist",danger:true,f:()=>sheet("Delete “"+name+"”?",[{t:"Delete",danger:true,f:()=>api("playlist",{action:"delete",name}).then(()=>{toast("Deleted");loadPlaylists(null)}).catch(()=>{})}])},
+    {t:"Rename…",f:async()=>{const n=await ask("Rename playlist","New name",name);if(n&&n!==name)api("playlist",{action:"rename",name,to:n}).then(()=>{toast("Renamed");dropPl();loadPlaylists(plOpen?n:null)}).catch(()=>{})}},
+    {t:"Delete playlist",danger:true,f:()=>sheet("Delete “"+name+"”?",[{t:"Delete",danger:true,f:()=>api("playlist",{action:"delete",name}).then(()=>{toast("Deleted");dropPl();loadPlaylists(null)}).catch(()=>{})}])},
   ]);
 }
 $("pl").addEventListener("click",e=>{
@@ -478,7 +521,7 @@ $("pl").addEventListener("click",e=>{
   sheet(s.title,[
     {t:"Play now",f:()=>qact("addplay",{uris:[s.uri]})},{t:"Play next",f:()=>qact("playnext",{uris:[s.uri]},"Playing next")},
     {t:"Add to queue",f:()=>qact("add",{uris:[s.uri]},"Added to the queue")},
-    {t:"Remove from this playlist",danger:true,f:()=>api("playlist",{action:"remove",name:plOpen,pos:+row.dataset.i}).then(()=>loadPlaylists(plOpen)).catch(()=>{})},
+    {t:"Remove from this playlist",danger:true,f:()=>api("playlist",{action:"remove",name:plOpen,pos:+row.dataset.i}).then(()=>{dropPl();loadPlaylists(plOpen)}).catch(()=>{})},
   ]);
 });
 
@@ -490,13 +533,15 @@ function show(v){
   $("tabs").querySelectorAll("button").forEach(b=>b.classList.toggle("on",b.dataset.v===v));
   $("mini").classList.toggle("show",!!(S&&S.song)&&v!=="player");
   const f=$("recf");
-  if(v==="rec"){if(!f.getAttribute("src"))f.src="/status"}else if(f.getAttribute("src")){f.removeAttribute("src");f.contentWindow&&f.contentWindow.location.replace("about:blank")}
+  if(v==="rec"){if(!f.getAttribute("src")){$("recload").style.display="block";f.src="/status"}}else if(f.getAttribute("src")){$("recload").style.display="none";f.removeAttribute("src");f.contentWindow&&f.contentWindow.location.replace("about:blank")}
   if(v==="library"&&!loaded.lib){loaded.lib=1;browse("")}
   if(v==="playlists"&&!loaded.pl){loaded.pl=1;loadPlaylists(null)}
   history.replaceState(null,"","#"+v);
   window.scrollTo(0,0);
 }
 $("tabs").addEventListener("click",e=>{const b=e.target.closest("[data-v]");if(b)show(b.dataset.v)});
+$("recf").onload=()=>{if($("recf").getAttribute("src"))$("recload").style.display="none"};
+$("queue").innerHTML=skel(6);$("lib").innerHTML=skel(8);$("pl").innerHTML=skel(5);
 const hv=location.hash.slice(1);if(["library","playlists","rec"].includes(hv))show(hv);
 connect();
 </script>

@@ -155,6 +155,45 @@ def main():
         check(pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "no sideways scrolling on a phone")
         pg.click("[data-v=player]")
         check(pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "and on the player")
+        # --- loading behaviour: instant where possible, explicit where waiting, never stale, never silent
+        pg.set_viewport_size({"width": 1100, "height": 800})
+        pg.click("[data-v=library]")
+        pg.evaluate("cache.clear()")
+        mpd.delays = {"lsinfo": 1.2}
+        pg.click("#libhead [data-go='']")
+        check(pg.evaluate("document.querySelectorAll('#lib .sk').length") > 0, "a folder that is still loading shows placeholders at once")
+        check(pg.evaluate("document.querySelectorAll('#libhead .crumbs').length") == 1, "and the path is already shown")
+        pg.wait_for_selector("#lib .row", timeout=6000)
+        check(pg.evaluate("document.querySelectorAll('#lib .sk').length") == 0, "the placeholders give way to the content")
+        pg.click("#libhead [data-go='']")
+        check(pg.evaluate("document.querySelectorAll('#lib .row').length") > 0, "a folder seen before opens instantly (no wait at all)")
+        pg.wait_for_function("true")
+        pg.click("#lib .row")                                   # NAS: not seen yet, slow
+        pg.click("#libhead [data-go='']")                       # back to the root at once (instant), while NAS is still loading
+        time.sleep(2.0)                                         # the slow answer for NAS arrives now and must be ignored
+        txt = pg.inner_text("#lib")
+        check("NAS" in txt and "Music" not in txt, "a slow answer for an old click never overwrites what you are looking at now")
+        pg.evaluate("cache.clear()")
+        mpd.delays = {}
+        mpd.fail = {"lsinfo"}
+        pg.click("#libhead [data-go='']")
+        pg.wait_for_selector("#lib .retry", timeout=4000)
+        check("Could not load" in pg.inner_text("#lib"), "a failure is said out loud, with a retry button")
+        mpd.fail = set()
+        pg.click("#lib .retry")
+        pg.wait_for_selector("#lib .row", timeout=4000)
+        check(True, "retry works")
+        errs[:] = [e for e in errs if "status of 400" not in e]   # the browser logs the failure we caused on purpose
+        pg.click("[data-v=player]")
+        pg.wait_for_selector("#queue .row")
+        n = pg.evaluate("document.querySelectorAll('#queue .row').length")
+        mpd.delays = {"deleteid": 1.2}
+        pg.click("#queue .row .more")
+        pg.click("#sheet button:has-text('Remove from queue')")
+        check(pg.evaluate("document.querySelectorAll('#queue .row').length") == n - 1, "removing a song from the queue shows at once")
+        check("Removing" in pg.inner_text("#toast"), "and a progress note says it is being done")
+        pg.wait_for_function("document.getElementById('toast').style.display==='none' || !document.getElementById('toast').innerText.includes('Removing')", timeout=6000)
+        mpd.delays = {}
         # the player goes away and comes back
         pg.screenshot(path=os.path.join(tempfile.gettempdir(), "player_mobile.png"))
         b.close()

@@ -278,6 +278,11 @@ def serve(mpd):
                             chunk = data[off:off + 8192]
                             self.wfile.write(f"size: {len(data)}\nbinary: {len(chunk)}\n".encode() + chunk + b"\nOK\n")
                             continue
+                        if cmd in getattr(mpd, "fail", ()):
+                            raise ValueError("simulated failure")
+                        end = time.time() + getattr(mpd, "delays", {}).get(cmd, 0)    # a slow answer; other clients stay served
+                        while time.time() < end:
+                            mpd.cv.wait(0.05)
                         out = mpd.handle(cmd, args)
                     self.wfile.write("".join(f"{k}: {v}\n" for k, v in out).encode() + b"OK\n")
                 except ValueError as e:
