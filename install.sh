@@ -8,7 +8,7 @@
 # looks for new songs every 2 hours. Safe to run again: it keeps your settings and skips what is already done.
 #
 # Options (all optional; you are asked for what is missing):
-#   --library DIR        music folder on THIS machine
+#   --library DIR        main music folder on THIS machine (optional: without it, mounted USB/NAS drives are found automatically)
 #   --mpd-host HOST      moOde's address (e.g. moode.local)      --mpd-port N (6600)   --mpd-password PW
 #   --data DIR           keep the data (index, embeddings, play log) in DIR instead of <project>/data; an existing one is used
 #   --restore FILE.zip   add the databases from a backup zip that are missing (never overwrites existing data)
@@ -97,9 +97,14 @@ python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || die 
 
 # ---------------------------------------------------------------- 2. questions
 say "2/8  Settings"
-ask MUSICREC_LIBRARY "Folder with your music on this machine (e.g. /mnt/nas/Music)" ""
-[ -n "$MUSICREC_LIBRARY" ] || die "the music folder is required: --library DIR"
-as_user test -d "$MUSICREC_LIBRARY" || die "'$MUSICREC_LIBRARY' is not a folder that user '$RUN_USER' can read"
+ask MUSICREC_LIBRARY "Folder with your music on this machine (e.g. /mnt/nas/Music; empty = only drives found automatically)" ""
+if [ -z "$MUSICREC_LIBRARY" ]; then
+  [ "$MUSICREC_AUTO_DRIVES" != 0 ] || die "no music folder given and drive detection is off: give --library DIR (or drop --no-auto-drives)"
+  echo "No main music folder: music on mounted USB disks and NAS shares (under /media and /mnt) is found automatically."
+  [ "$PREFIX_GIVEN" = 1 ] || { [ -n "$MPD_PREFIX" ] || MPD_PREFIX="@leaf"; }     # match moOde's songs by album folder + file name
+else
+  as_user test -d "$MUSICREC_LIBRARY" || die "'$MUSICREC_LIBRARY' is not a folder that user '$RUN_USER' can read"
+fi
 ask MPD_HOST "moOde's address (e.g. moode.local; leave empty to skip the moOde helper for now)" ""
 if [ -n "$MPD_HOST" ]; then
   ask MPD_PORT "MPD port" "6600"
@@ -152,7 +157,7 @@ else
 fi
 
 say "6/8  Writing $ENV_FILE"
-if [ -n "$MPD_HOST" ] && [ "$PREFIX_GIVEN" = 0 ] && [ -z "$MPD_PREFIX" ]; then
+if [ -n "$MPD_HOST" ] && [ "$PREFIX_GIVEN" = 0 ] && [ -z "$MPD_PREFIX" ] && [ -n "$MUSICREC_LIBRARY" ]; then
   echo "looking for the folder name moOde uses for your music ..."
   DETECT="$(as_user env MUSICREC_ENV=/nonexistent MUSICREC_LIBRARY="$MUSICREC_LIBRARY" MPD_HOST="$MPD_HOST" \
             MPD_PORT="$MPD_PORT" MPD_PASSWORD="$MPD_PASSWORD" "$VENV/bin/python" check_install.py --detect-prefix || true)"

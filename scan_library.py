@@ -162,7 +162,7 @@ def main():
 
     # which drives to look at: the main library, the ones seen before, and any new one that is mounted now
     wanted = {}                                                       # id -> path
-    if root.is_dir() or known_by_root.get(""):
+    if root is not None and (root.is_dir() or known_by_root.get("")):
         wanted[""] = root
     for rid, path in drives.load_roots(conn).items():
         if rid:
@@ -179,6 +179,9 @@ def main():
             # else: the same drive back under another mount point; it keeps its id and songs
         wanted[rid] = path
     if not wanted:
+        if root is None:
+            print("no main library folder is set and no drives are mounted yet: nothing to index")
+            return
         raise SystemExit(f"Library folder not found: {root}")
 
     on_disk_all, todo, too_new = set(), [], 0
@@ -234,7 +237,7 @@ def main():
     if any(purged.values()):
         print("dropped from the index after being away too long: " + ", ".join(f"{k} {v}" for k, v in purged.items()
                                                                               if v))
-    conn.execute("INSERT OR REPLACE INTO meta VALUES('last_root', ?)", (str(root),))
+    conn.execute("INSERT OR REPLACE INTO meta VALUES('last_root', ?)", (str(root or ""),))
     n_groups = assign_groups(conn)
     n_tracks = conn.execute("SELECT COUNT(*) FROM tracks").fetchone()[0]
     print(f"index: {n_tracks} files -> {n_groups} distinct songs")

@@ -77,7 +77,7 @@ def main():
     ap.add_argument("--model", required=True, choices=sorted(config.MODELS))
     ap.add_argument("--limit", type=int, default=0, help="only the first N songs of the fixed shuffled order")
     ap.add_argument("--albums", type=int, default=0, help="embed N whole albums instead of a random sample (for benchmarking)")
-    ap.add_argument("--root", type=str, default=str(config.DEFAULT_LIBRARY), help="library folder on this machine")
+    ap.add_argument("--root", type=str, default=str(config.DEFAULT_LIBRARY or ""), help="main library folder on this machine (empty: only drives)")
     ap.add_argument("--decode-workers", type=int, default=3)
     args = ap.parse_args()
 
@@ -110,7 +110,8 @@ def main():
 
     from pathlib import Path
     roots = drives.load_roots(lib)                             # every drive we index; "" is the main library
-    roots[""] = Path(args.root)
+    if args.root:
+        roots[""] = Path(args.root)
     t0 = time.time()
     embedder = Embedder(args.model)
     emb.execute("INSERT OR REPLACE INTO models VALUES(?,?)", (args.model, json.dumps(embedder.info)))

@@ -29,7 +29,9 @@ DB_PATH = Path(os.environ.get("MUSICREC_DB", DATA / "library.sqlite"))
 EMB_DB_PATH = Path(os.environ.get("MUSICREC_EMB_DB", DATA / "embeddings.sqlite"))
 
 # Where the audio files live on THIS machine (the Pi will use its own mount point).
-DEFAULT_LIBRARY = Path(os.environ.get("MUSICREC_LIBRARY", "/Users/sivakumars/MyFiles/HT/audio backup"))
+# MUSICREC_LIBRARY unset: the laptop default. Set but empty: no main library (only drives found automatically).
+_lib = os.environ.get("MUSICREC_LIBRARY")
+DEFAULT_LIBRARY = Path("/Users/sivakumars/MyFiles/HT/audio backup") if _lib is None else (Path(_lib) if _lib.strip() else None)
 
 AUDIO_EXTS = {".mp3", ".flac", ".wav", ".m4a", ".wma", ".dff", ".dsf", ".ogg", ".opus", ".aac", ".aiff", ".aif"}
 
