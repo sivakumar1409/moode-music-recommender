@@ -10,8 +10,10 @@ Only rows for songs not yet embedded here (same model) are added. A song is its 
 so both machines must have scanned the drive under the same name.
 """
 import argparse
+import re
 import sqlite3
 import sys
+import unicodedata
 from pathlib import Path
 
 import config
@@ -50,6 +52,56 @@ def merge(src, dest, model=None):
     return added, there, total - len(rows)
 
 
+def _leaf(rel):
+    """Album folder + file name, the part two layouts of the same music share ("Monishaa En Monalisa/Track No04.wav")."""
+    parts = rel.replace("\\", "/").rsplit("/", 2)
+    key = "/".join(parts[-2:]) if len(parts) >= 2 else rel
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", key)).strip().casefold()
+
+
+def merge_by_name(src_emb, src_lib, dest_emb, dest_lib, model="clap", tol=2.0):
+    """Bring embeddings over from a machine where the same songs live under different folders.
+    A song matches when its album folder + file name are the same and the lengths agree within `tol` seconds.
+    -> (added, no_match, already_there, ambiguous_skipped). Songs already embedded here are never touched."""
+    sl = sqlite3.connect(f"file:{Path(src_lib).resolve()}?mode=ro", uri=True)
+    dur = {r[0]: r[1] or 0.0 for r in sl.execute("SELECT rel_path, duration FROM tracks")}
+    sl.close()
+    dl = sqlite3.connect(f"file:{Path(dest_lib).resolve()}?mode=ro", uri=True)
+    by_leaf = {}
+    for rel, d in dl.execute("SELECT rel_path, duration FROM tracks"):
+        by_leaf.setdefault(_leaf(rel), []).append((rel, d or 0.0))
+    dl.close()
+    se = sqlite3.connect(f"file:{Path(src_emb).resolve()}?mode=ro", uri=True, timeout=30)
+    rows = se.execute("SELECT model, rel_path, dim, vec FROM emb WHERE model=?", (model,)).fetchall()
+    se.close()
+    de = store.open_emb(dest_emb)
+    have = {r[0] for r in de.execute("SELECT rel_path FROM emb WHERE model=?", (model,))}
+    added = nomatch = there = ambiguous = 0
+    for m, rel, dim, vec in rows:
+        cands = [(r, d) for r, d in by_leaf.get(_leaf(rel), []) if abs(d - dur.get(rel, 0.0)) <= tol]
+        if not cands:
+            nomatch += 1
+            continue
+        if len({r for r, _ in cands}) > 3:                  # too many look-alikes: not sure which is meant
+            ambiguous += 1
+            continue
+        hit = False
+        for r, _ in cands:
+            if r in have:
+                continue
+            de.execute("INSERT INTO emb(model, rel_path, dim, vec) VALUES (?,?,?,?)", (m, r, dim, vec))
+            have.add(r)
+            added += 1
+            hit = True
+        if not hit:
+            there += 1
+        if added % 500 == 0:
+            de.commit()
+    de.commit()
+    de.close()
+    return added, nomatch, there, ambiguous
+
+
 def _has(path, table):
     c = sqlite3.connect(f"file:{Path(path).resolve()}?mode=ro", uri=True)
     try:
@@ -63,11 +115,18 @@ def main():
     ap.add_argument("source", type=Path, help="the embeddings.sqlite to take songs from")
     ap.add_argument("--into", type=Path, default=config.EMB_DB_PATH, help="default: this machine's embeddings.sqlite")
     ap.add_argument("--model", help="only this model (e.g. clap)")
+    ap.add_argument("--library", type=Path, help="match by album folder + file name: the library.sqlite that belongs to the source "
+                    "(use when the same songs have different folder paths on the two machines)")
     a = ap.parse_args()
     if not a.source.is_file():
         sys.exit(f"not found: {a.source}")
     if a.source.resolve() == Path(a.into).resolve():
         sys.exit("source and destination are the same file")
+    if a.library:
+        added, nomatch, there, amb = merge_by_name(a.source, a.library, a.into, config.DB_PATH, a.model or "clap")
+        print(f"added {added} songs by album folder + file name; {there} were already embedded here; "
+              f"{nomatch} had no matching song here" + (f"; {amb} were too ambiguous to match" if amb else ""))
+        return
     added, there, skipped = merge(a.source, a.into, a.model)
     print(f"added {added} songs to {a.into}; {there} were already there"
           + (f"; {skipped} rows of other models left out" if skipped else ""))

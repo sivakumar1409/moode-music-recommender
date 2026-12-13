@@ -226,3 +226,7 @@ Embedding is slow on a Pi (about 7 s per song). You can do it on a laptop and br
     python scan_library.py && python embed.py --model clap
 
 Copy `~/nas-embed-data/embeddings.sqlite` to the Pi, then on the Pi: `musicrec merge FILE.sqlite --model clap`. It only adds songs that are missing and never overwrites. Run `musicrec update` afterwards to embed whatever is left.
+
+If the same songs have different folder paths on the two machines (for example the laptop's own library and the Pi's NAS), match them by album folder, file name and length instead. Copy the laptop's `embeddings.sqlite` **and** `library.sqlite` to the Pi, then:
+
+    musicrec merge ~/laptop-embeddings.sqlite --library ~/laptop-library.sqlite --model clap
