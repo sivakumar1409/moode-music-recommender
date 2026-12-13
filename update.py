@@ -140,7 +140,8 @@ def run_step(cmd, playback, state=None):
     plays. Returns (exit code, stopped_for_music)."""
     log("run: " + " ".join(cmd))
     proc = subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            start_new_session=True)               # own process group, so ffmpeg children die too
+                            start_new_session=True,
+                            env=dict(os.environ, PYTHONUNBUFFERED="1"))     # lines appear in the log as they happen, not in one block at the end               # own process group, so ffmpeg children die too
     stopped, finished = threading.Event(), threading.Event()
     tail, progress = collections.deque(maxlen=12), [0]
 
