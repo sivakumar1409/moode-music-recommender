@@ -32,6 +32,9 @@ main{max-width:1100px;margin:0 auto;padding:12px 12px 120px}
 #v-player .grid{display:grid;gap:14px;grid-template-columns:1fr}
 @media (min-width:900px){#v-player .grid{grid-template-columns:380px 1fr;align-items:start}}
 #art{width:100%;aspect-ratio:1;max-width:340px;margin:0 auto 12px;display:block;border-radius:var(--r);background:var(--panel2) center/cover no-repeat;object-fit:cover}
+#art.loading{background:linear-gradient(100deg,var(--panel2) 30%,var(--line) 50%,var(--panel2) 70%) 0 0/200% 100%;animation:shim 1.1s linear infinite}
+@keyframes shim{to{background-position:-200% 0}}
+.busy{opacity:.5;transition:opacity .15s}
 .title{font-size:20px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sub{color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .times{display:flex;justify-content:space-between;color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums}
@@ -169,14 +172,22 @@ async function api(path,body){
   if(!r.ok){toast(j.message||("Error "+r.status),true);const e=new Error(j.message||r.status);e.status=r.status;throw e}
   return j;
 }
-const cmd=(c,x)=>api("cmd",Object.assign({cmd:c},x||{})).catch(()=>{});
+/* the controls react at once; the real state arrives a moment later over the event stream and corrects anything */
+let busyT=0;
+function busy(on){for(const id of["ttl","mt"])$(id).classList.toggle("busy",on);clearTimeout(busyT);if(on)busyT=setTimeout(()=>busy(false),8000)}
+function optimistic(c){
+  if(!S)return;
+  if(c==="toggle"||c==="play"||c==="pause"){const p=c==="toggle"?S.state!=="play":c==="play";$("bplay").textContent=$("mplay").textContent=p?"⏸":"▶"}
+  else if(c==="next"||c==="prev"||c==="playid")busy(true);
+}
+const cmd=(c,x)=>{optimistic(c);return api("cmd",Object.assign({cmd:c},x||{})).catch(()=>{busy(false);if(S)applyState(S)})};
 const qact=(a,x,msg)=>api("queue",Object.assign({action:a},x||{})).then(r=>{if(msg)toast(msg);return r}).catch(()=>{});
 
 /* ---------------------------------------------------------------- state */
 let S=null,Sat=0,queue=[],queueLoaded=false,seeking=false,artUri=null,showAll=false;
 function applyState(st){
   if(!st||st.connected===false){return}
-  const prevId=S&&S.songid;S=st;Sat=performance.now();
+  const prevId=S&&S.songid;S=st;Sat=performance.now();busy(false);
   setConn(true);
   const so=st.song;
   $("ttl").textContent=so?so.title:"Nothing playing";
@@ -197,10 +208,14 @@ function applyState(st){
   if(st.songid!==prevId||(S&&queueLoaded&&queue.length!==st.length))markCurrent();
   tick();
 }
+const BLANK="data:image/gif;base64,R0lGODlhAQABAAAAACw=";
 function setArt(uri){
   const img=$("art");
-  if(!uri){img.removeAttribute("srcset");img.src="data:image/gif;base64,R0lGODlhAQABAAAAACw=";return}
-  img.onerror=()=>{img.onerror=null;img.src="data:image/gif;base64,R0lGODlhAQABAAAAACw="};
+  const blank=()=>{img.onload=img.onerror=null;img.classList.remove("loading");img.removeAttribute("srcset");img.src=BLANK};
+  if(!uri){blank();return}
+  img.classList.add("loading");                               /* a shimmer shows while the picture is fetched; the text is already there */
+  img.onload=()=>{img.onload=img.onerror=null;img.classList.remove("loading")};
+  img.onerror=blank;
   img.src="/api/player/art?uri="+encodeURIComponent(uri);
 }
 function mediaSession(so){

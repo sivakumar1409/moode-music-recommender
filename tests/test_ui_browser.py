@@ -111,6 +111,18 @@ def main():
         pg.wait_for_function("document.getElementById('mrandom').classList.contains('on')")
         check(mpd.opts["random"] == 1, "shuffle toggles")
         check(pg.evaluate("document.getElementById('art').naturalWidth") == 300, "cover art shows")
+        with pl.art_lock:
+            pl.art.clear()
+        mpd.art_delay = 1.5
+        pg.evaluate("setArt('NAS/Music/Album A/03 Slow.flac')")
+        check(pg.evaluate("document.getElementById('art').classList.contains('loading')"), "a shimmer shows while the cover is fetched")
+        t0 = time.time()
+        pg.click("#mrandom")                                    # the controls answer while the cover is still loading
+        pg.wait_for_function("!document.getElementById('mrandom').classList.contains('on')")
+        check(time.time() - t0 < 1.0, "controls stay quick during a slow cover")
+        pg.wait_for_function("!document.getElementById('art').classList.contains('loading')", timeout=8000)
+        check(pg.evaluate("document.getElementById('art').naturalWidth") == 300, "the cover replaces the shimmer when it arrives")
+        mpd.art_delay = 0
         with mpd.cv:
             mpd.volume = 33
             mpd.emit("mixer")
