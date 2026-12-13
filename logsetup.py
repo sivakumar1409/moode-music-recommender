@@ -56,7 +56,7 @@ def setup(name="musicrec"):
         prune(str(folder / f"{name}.log") + ".*")
     except OSError as e:                              # no disk to write to: the console log still works
         logging.getLogger("musicrec").warning("log files are off (%s)", e)
-    for noisy in ("urllib3", "PIL", "matplotlib", "numba", "filelock", "asyncio"):
+    for noisy in ("urllib3", "PIL", "matplotlib", "numba", "filelock", "asyncio", "mpd"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     return root
 
