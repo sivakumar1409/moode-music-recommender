@@ -125,9 +125,22 @@ fi
 say "4/8  Python environment and libraries (PyTorch is large: this can take 10-20 minutes)"
 [ -n "$DATA_DIR" ] || DATA_DIR="$PROJECT/data"
 as_user mkdir -p "$DATA_DIR"
+# a venv left half-finished by an earlier run that pulled the huge NVIDIA packages: start it afresh
+if ls -d "$VENV"/lib/python*/site-packages/nvidia* >/dev/null 2>&1; then
+  echo "Removing an earlier unfinished Python environment that is full of unneeded NVIDIA packages"; rm -rf "$VENV"
+fi
 [ -x "$VENV/bin/python" ] || as_user python3 -m venv "$VENV"
-as_user "$VENV/bin/pip" install --no-cache-dir --upgrade pip wheel
-as_user "$VENV/bin/pip" install --no-cache-dir -r "$REQS"
+# pip unpacks big files into a temporary folder. On moOde /tmp lives in memory (small), so use a folder next to the project.
+PIPTMP="$PROJECT/.piptmp"; mkdir -p "$PIPTMP"; chown "$RUN_USER" "$PIPTMP" 2>/dev/null || true
+trap 'rm -rf "$PIPTMP"' EXIT
+pipx() { as_user env TMPDIR="$PIPTMP" "$VENV/bin/pip" "$@"; }
+pipx install --no-cache-dir --upgrade pip wheel
+# The default PyTorch for ARM pulls several GB of NVIDIA CUDA packages that a Pi cannot use. Take the small CPU-only build first.
+if [ "$REQS" = "$PROJECT/requirements-pi.txt" ]; then
+  pipx install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+fi
+pipx install --no-cache-dir -r "$REQS"
+rm -rf "$PIPTMP"
 
 # ---------------------------------------------------------------- 5. the model
 say "5/8  AI model ($MUSICREC_MODEL): downloading once, then it is used offline"

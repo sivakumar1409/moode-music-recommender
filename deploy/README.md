@@ -212,3 +212,7 @@ Besides `--library`, the scan looks at every drive that is mounted under `/media
 - **Keep it somewhere else:** `--data DIR` puts the data in DIR (for example on a USB disk, which survives an SD-card failure); an existing one there is used.
 - **Restore:** `musicrec restore FILE.zip` (or `sudo bash install.sh --restore FILE.zip`) adds the databases that are missing. A database that already exists is never replaced or merged; to replace one on purpose, move it away yourself first.
 - Copying from your Mac with rsync: use `--ignore-existing`, so nothing already on the Pi is overwritten.
+
+## Troubleshooting: "No space left on device" while installing
+
+On a Pi, plain `pip install torch` downloads several GB of NVIDIA CUDA packages that a Pi cannot use, and unpacks them into `/tmp`, which on moOde lives in memory. `install.sh` avoids both: it installs the small CPU-only PyTorch and gives pip a temporary folder on the disk. If an earlier run left a half-finished `.venv` full of NVIDIA packages, the installer removes it and starts again.
