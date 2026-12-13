@@ -134,6 +134,8 @@ class Player:
         self.connected = False
         self.art = OrderedDict()
         self.art_lock = threading.Lock()
+        self.art_conn_lock = threading.Lock()        # cover art has its own MPD connection: reading a picture out of a big
+        self.art_c = None                            # file on a slow NAS must never hold up play/skip/queue commands
         self.stop = threading.Event()
         self.last_status = None
 
@@ -167,6 +169,27 @@ class Player:
                         raise PlayerError("cannot reach the player (MPD)", 503)
                 except CommandError as e:
                     raise PlayerError(str(e).split("} ")[-1] or "the player refused that", 400)
+
+    def _do_art(self, fn):
+        """Like _do, on the separate cover-art connection."""
+        with self.art_conn_lock:
+            for attempt in (0, 1):
+                try:
+                    if self.art_c is None:
+                        self.art_c = self._connect()
+                        self.art_c.timeout = 30
+                    return fn(self.art_c)
+                except (MPDConnectionError, OSError, BrokenPipeError):
+                    try:
+                        if self.art_c is not None:
+                            self.art_c.disconnect()
+                    except Exception:
+                        pass
+                    self.art_c = None
+                    if attempt:
+                        raise PlayerError("cannot reach the player (MPD)", 503)
+                except CommandError as e:
+                    raise PlayerError(str(e).split("} ")[-1] or "no picture", 404)
 
     def start(self):
         threading.Thread(target=self._idle_loop, name="player-idle", daemon=True).start()
@@ -429,7 +452,7 @@ class Player:
         data = None
         for name in ("albumart", "readpicture"):
             try:
-                r = self._do(lambda c: getattr(c, name)(uri))
+                r = self._do_art(lambda c: getattr(c, name)(uri))
                 if r and r.get("binary"):
                     data = bytes(r["binary"])
                     break

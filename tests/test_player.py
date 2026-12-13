@@ -177,6 +177,18 @@ def main():
     r = P.handle(p, "GET", "art", "uri=NAS/Music/Album%20B/01%20Delta.flac", None)
     check(r[0] == 404, "no picture: not found (the page shows a placeholder)")
 
+    print("slow cover art does not hold up the controls")
+    mpd.art_delay = 1.5
+    th = threading.Thread(target=P.handle, args=(p, "GET", "art", "uri=NAS/Music/Album%20C/01%20Slow.flac", None))
+    th.start()
+    time.sleep(0.3)
+    t0 = time.time()
+    P.handle(p, "POST", "cmd", "", {"cmd": "pause"})
+    dt = time.time() - t0
+    check(dt < 0.8, f"pause answers in {dt:.2f}s while a cover is still being read")
+    th.join()
+    mpd.art_delay = 0
+
     print("more like this (the recommender)")
     P.handle(p, "POST", "queue", "", {"action": "clear"})
     P.handle(p, "POST", "queue", "", {"action": "add", "uris": [SONGS[0]["file"]]})

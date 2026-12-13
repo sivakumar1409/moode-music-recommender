@@ -263,6 +263,9 @@ def serve(mpd):
                             continue
                         if cmd in ("albumart", "readpicture"):
                             mpd.commands.append((cmd, *args))
+                            end = time.time() + getattr(mpd, "art_delay", 0)      # a slow read; other clients stay served
+                            while time.time() < end:
+                                mpd.cv.wait(0.05)
                             uri = args[0]
                             data = mpd.covers.get(uri.rsplit("/", 1)[0]) if cmd == "albumart" else None
                             if data is None:
