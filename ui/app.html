@@ -4,18 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0f1115">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="moOde">
 <title>moOde player</title>
 <style>
 :root{--bg:#0f1115;--panel:#181b22;--panel2:#20242d;--line:#2b303b;--text:#e8eaf0;--dim:#8d94a5;--accent:#4fb3ff;--ok:#4cc38a;--bad:#ff6b6b;--warn:#f0b429;--r:12px}
 @media (prefers-color-scheme:light){:root{--bg:#f4f5f8;--panel:#fff;--panel2:#eceef3;--line:#d9dce4;--text:#1b1e26;--dim:#6a7183;--accent:#0a7cff}}
 *{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
 button{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 12px;cursor:pointer;min-height:40px}
 button:active{filter:brightness(1.2)}
+button,.row,nav button{touch-action:manipulation}
 button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 button.ghost{background:none;border-color:transparent}
 button:disabled{opacity:.45;cursor:default}
-input[type=text],input[type=search]{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%;min-height:42px}
+input[type=text],input[type=search]{font:inherit;font-size:16px;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%;min-height:42px}
 input[type=range]{width:100%;accent-color:var(--accent);height:28px;margin:0}
 header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:6px;padding:8px 10px;padding-top:max(8px,env(safe-area-inset-top))}
 header b{font-size:16px;margin-right:6px;white-space:nowrap}
@@ -25,12 +31,14 @@ nav button.on{background:var(--panel2);color:var(--text);border-color:var(--line
 #dot{width:10px;height:10px;border-radius:50%;background:var(--bad);flex:none}
 #dot.ok{background:var(--ok)}
 #banner{display:none;background:var(--warn);color:#111;padding:8px 12px;text-align:center;font-weight:600}
-@media (max-width:480px){nav button{padding:6px 9px;font-size:14px}header b{display:none}}
+@media (max-width:480px){nav button{padding:6px 9px;font-size:14px}}
+nav .i{display:none}
 main{max-width:1100px;margin:0 auto;padding:12px 12px 120px}
 .view{display:none}.view.on{display:block}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px}
 #v-player .grid{display:grid;gap:14px;grid-template-columns:1fr}
-@media (min-width:900px){#v-player .grid{grid-template-columns:380px 1fr;align-items:start}}
+#v-player .grid>*,.card{min-width:0}                          /* long titles must never make the page wider than the screen */
+@media (min-width:720px){#v-player .grid{grid-template-columns:380px minmax(0,1fr);align-items:start}}
 #art{width:100%;aspect-ratio:1;max-width:340px;margin:0 auto 12px;display:block;border-radius:var(--r);background:var(--panel2) center/cover no-repeat;object-fit:cover}
 #art.loading{background:linear-gradient(100deg,var(--panel2) 30%,var(--line) 50%,var(--panel2) 70%) 0 0/200% 100%;animation:shim 1.1s linear infinite}
 @keyframes shim{to{background-position:-200% 0}}
@@ -90,16 +98,45 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
 .spin{display:inline-block;width:13px;height:13px;border:2px solid #fff8;border-top-color:transparent;border-radius:50%;animation:rot .7s linear infinite;vertical-align:-2px;margin-right:8px}
 @keyframes rot{to{transform:rotate(360deg)}}
 #recload{display:none}
+/* ---- touch screens: bigger targets */
+@media (pointer:coarse){button{min-height:44px}.row{min-height:58px}input[type=range]{height:38px}.crumbs button{min-height:36px}}
+/* ---- phones held upright: tabs at the bottom (thumb reach), now-playing sized to fit the first screen */
+@media (max-width:700px) and (orientation:portrait){
+  :root{--navh:calc(60px + env(safe-area-inset-bottom))}
+  header b{display:block;margin-right:auto}
+  nav{position:fixed;left:0;right:0;bottom:0;z-index:7;background:var(--panel);border-top:1px solid var(--line);padding:4px 6px env(safe-area-inset-bottom);justify-content:space-around;gap:0;overflow:visible;flex:none}
+  nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:1px;border-radius:10px;padding:4px 2px;min-height:52px;font-size:11px}
+  nav button .i{display:block;font-size:20px;line-height:1.15}
+  nav button.on{background:none;border-color:transparent;color:var(--accent);font-weight:600}
+  main{padding:10px 10px calc(var(--navh) + 84px)}
+  #mini{bottom:var(--navh);padding-bottom:8px}
+  #toast{bottom:calc(var(--navh) + 78px)}
+  #art{width:min(74vw,40vh);margin-bottom:8px}
+  .title{font-size:18px}
+  .transport{gap:12px;margin:4px 0}.transport button{width:52px;height:52px}.transport #bplay{width:68px;height:68px}
+  .card{padding:12px}
+  iframe{height:calc(100vh - var(--navh) - 70px);height:calc(100dvh - var(--navh) - 70px)}
+}
+/* ---- phones held sideways: little height, so the cover shrinks and the queue sits beside */
+@media (orientation:landscape) and (max-height:520px){
+  header{padding-top:max(4px,env(safe-area-inset-top));padding-bottom:4px}
+  #art{width:min(32vh,190px);margin-bottom:6px}
+  .transport{margin:2px 0}.transport button{width:44px;height:44px}.transport #bplay{width:54px;height:54px}
+  main{padding-bottom:90px}
+  iframe{height:calc(100vh - 90px)}
+}
+/* ---- notches and rounded corners */
+@supports (padding:max(0px)){main{padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right))}}
 </style>
 </head>
 <body>
 <header>
   <b>moOde</b>
   <nav id="tabs">
-    <button data-v="player" class="on">Player</button>
-    <button data-v="library">Library</button>
-    <button data-v="playlists">Playlists</button>
-    <button data-v="rec">Recommender</button>
+    <button data-v="player" class="on"><span class="i">🎧</span><span>Player</span></button>
+    <button data-v="library"><span class="i">📁</span><span>Library</span></button>
+    <button data-v="playlists"><span class="i">🎶</span><span>Playlists</span></button>
+    <button data-v="rec"><span class="i">✨</span><span>Recommender</span></button>
   </nav>
   <span id="dot" title="connection to the player"></span>
 </header>
@@ -108,7 +145,7 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
   <section id="v-player" class="view on">
     <div class="grid">
       <div class="card">
-        <img id="art" alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+        <img id="art" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
         <div class="title busy" id="ttl">Connecting…</div>
         <div class="sub" id="art2">&nbsp;</div>
         <div class="sub" id="alb">&nbsp;</div>
@@ -237,7 +274,7 @@ function applyState(st){
   if(st.songid!==prevId||(S&&queueLoaded&&queue.length!==st.length))markCurrent();
   tick();
 }
-const BLANK="data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+const BLANK="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 function setArt(uri){
   const img=$("art");
   const blank=()=>{img.onload=img.onerror=null;img.classList.remove("loading");img.removeAttribute("srcset");img.src=BLANK};

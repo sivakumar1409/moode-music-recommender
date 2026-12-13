@@ -53,7 +53,7 @@ def song(folder, n, title, artist, album):
 
 def main():
     songs = [song("Album A", 1, "Alpha", "Ann", "Album A"), song("Album A", 2, "Beta", "Ann", "Album A"),
-             song("Album A", 3, "Gamma", "Ann", "Album A"), song("Album B", 1, "Delta", "Bob", "Album B")]
+             song("Album A", 3, "Gamma - a very long song title that just goes on and on (Remastered 2004 Version) [Live at the Royal Albert Hall]", "Ann, Bob, Cara and the Very Long Named Orchestra", "Album A"), song("Album B", 1, "Delta", "Bob", "Album B")]
     mpd = fake_mpd.FakeMPD(songs, covers={"NAS/Music/Album A": png(300, 300, (200, 80, 60))})
     _, port = fake_mpd.serve(mpd)
     pl = P.Player("127.0.0.1", port, moode_web="")
@@ -194,6 +194,35 @@ def main():
         check("Removing" in pg.inner_text("#toast"), "and a progress note says it is being done")
         pg.wait_for_function("document.getElementById('toast').style.display==='none' || !document.getElementById('toast').innerText.includes('Removing')", timeout=6000)
         mpd.delays = {}
+        # --- phones: nothing may be wider than the screen, tabs at the bottom, the mini player above them
+        gamma = songs[2]["file"]
+        pg.set_viewport_size({"width": 390, "height": 844})
+        pg.evaluate("api('queue',{action:'add',uris:[%r]})" % gamma)
+        pg.click("[data-v=player]")
+        pg.wait_for_selector("#queue .row:has-text('Gamma')")
+        pg.click("#queue .row:has-text('Gamma')")
+        pg.wait_for_function("document.getElementById('ttl').textContent.startsWith('Gamma')")
+        fits = "document.documentElement.scrollWidth <= window.innerWidth"
+        check(pg.evaluate(fits), "a very long title does not make the player page wider than the phone")
+        r = pg.evaluate("(()=>{const q=e=>document.getElementById(e).getBoundingClientRect();return {nb:q('tabs').bottom,nt:q('tabs').top,vh:innerHeight,pb:q('bplay').bottom,pr:q('bplay').right,vw:innerWidth}})()")
+        check(abs(r["nb"] - r["vh"]) < 2, "the tabs sit at the bottom of the screen (thumb reach)")
+        check(r["pr"] <= r["vw"] and r["pb"] < r["nt"] + 400, "the play button is on screen")
+        pg.click("[data-v=library]")
+        pg.wait_for_selector("#lib .row, #lib .empty")
+        check(pg.evaluate(fits), "and the library page")
+        r = pg.evaluate("(()=>{const q=e=>document.getElementById(e).getBoundingClientRect();return {mb:q('mini').bottom,nt:q('tabs').top,vis:getComputedStyle(document.getElementById('mini')).display}})()")
+        check(r["vis"] != "none" and r["mb"] <= r["nt"] + 1, "the mini player sits above the tabs")
+        pg.set_viewport_size({"width": 360, "height": 640})
+        pg.click("[data-v=player]")
+        check(pg.evaluate(fits), "a small phone fits too")
+        pg.set_viewport_size({"width": 844, "height": 390})
+        pg.click("[data-v=player]")
+        check(pg.evaluate(fits) and pg.evaluate("document.getElementById('tabs').getBoundingClientRect().top < 100"),
+              "a phone held sideways fits, with the tabs back at the top")
+        pg.set_viewport_size({"width": 768, "height": 1024})
+        check(pg.evaluate(fits) and pg.evaluate("getComputedStyle(document.getElementById('v-player').querySelector('.grid')).gridTemplateColumns.split(' ').length") == 2,
+              "a tablet gets two columns")
+        pg.set_viewport_size({"width": 1100, "height": 800})
         # the player goes away and comes back
         pg.screenshot(path=os.path.join(tempfile.gettempdir(), "player_mobile.png"))
         b.close()
