@@ -85,6 +85,10 @@ def main():
     wait_for(lambda: json.loads(call("/api/status")[1])["helper"]["ok"], "helper reported as connected")
     check(s["library"]["songs"] > 1000, "status: library counts present")
     check(s["embedder"]["running"] is False, "status: embedder idle")
+    code, body = call("/api/system")
+    sysd = json.loads(body)
+    check(code == 200 and "ok" in sysd and "hist" in sysd, "/api/system answers (CPU, memory, temperature)")
+    check("hist" not in json.loads(call("/api/system?history=0")[1]), "and ?history=0 leaves the graph data out")
 
     print("the helper asks the recommender directly")
     check(helper.suggest == state.suggest, "helper calls the recommender in-process, not over HTTP")

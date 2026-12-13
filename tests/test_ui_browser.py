@@ -26,6 +26,7 @@ except ImportError:
     sys.exit(0)
 import fake_mpd  # noqa: E402
 import player as P  # noqa: E402
+import sysmon  # noqa: E402
 import webui  # noqa: E402
 
 passed = []
@@ -59,6 +60,8 @@ def main():
     pl = P.Player("127.0.0.1", port, moode_web="")
     pl.start()
     webui.HOOKS["player"] = pl
+    mon = sysmon.Sampler(data_dir=tempfile.gettempdir(), interval=0.3).start()
+    webui.HOOKS["sysmon"] = mon
     srv = ThreadingHTTPServer(("127.0.0.1", 0), webui.Handler)
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -223,6 +226,25 @@ def main():
         check(pg.evaluate(fits) and pg.evaluate("getComputedStyle(document.getElementById('v-player').querySelector('.grid')).gridTemplateColumns.split(' ').length") == 2,
               "a tablet gets two columns")
         pg.set_viewport_size({"width": 1100, "height": 800})
+        # system monitor
+        pg.set_viewport_size({"width": 1100, "height": 800})
+        pg.wait_for_function("!document.getElementById('chip').hidden", timeout=6000)
+        check(pg.inner_text("#chip").strip() != "…", "the header shows CPU (and temperature when there is a sensor)")
+        pg.click("#chip")
+        pg.wait_for_selector("#v-sys.on .big", timeout=6000)
+        check(pg.evaluate("location.hash") == "#sys" and "CPU" in pg.inner_text("#sysbody") and "Memory" in pg.inner_text("#sysbody"),
+              "the chip opens the System tab with CPU and memory")
+        check(pg.locator("#sysbody svg.spark").count() >= 1, "graphs are drawn")
+        a = pg.inner_text("#sysbody .cores")
+        check("Core 1" in a and "Running for" in pg.inner_text("#sysbody"), "per-core bars and details are shown")
+        pg.wait_for_timeout(2600)
+        check(pg.locator("#sysbody .big").count() >= 2, "the numbers keep refreshing without the page flickering to blank")
+        pg.set_viewport_size({"width": 390, "height": 844})
+        check(pg.evaluate(fits), "the System tab fits a phone")
+        r = pg.evaluate("(()=>{const b=[...document.querySelectorAll('#tabs button')].map(x=>x.getBoundingClientRect());return {n:b.length,l:Math.min(...b.map(x=>x.left)),r:Math.max(...b.map(x=>x.right)),w:innerWidth}})()")
+        check(r["n"] == 5 and r["l"] >= 0 and r["r"] <= r["w"] + 1, "five tabs fit the phone's bottom bar")
+        pg.set_viewport_size({"width": 1100, "height": 800})
+        pg.click("[data-v=player]")
         # the player goes away and comes back
         pg.screenshot(path=os.path.join(tempfile.gettempdir(), "player_mobile.png"))
         b.close()

@@ -98,6 +98,24 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
 .spin{display:inline-block;width:13px;height:13px;border:2px solid #fff8;border-top-color:transparent;border-radius:50%;animation:rot .7s linear infinite;vertical-align:-2px;margin-right:8px}
 @keyframes rot{to{transform:rotate(360deg)}}
 #recload{display:none}
+/* ---- system monitor */
+#chip{flex:none;border:1px solid var(--line);background:var(--panel2);color:var(--dim);border-radius:999px;padding:3px 10px;min-height:30px;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#chip.warn{color:var(--warn);border-color:var(--warn)}#chip.bad{color:var(--bad);border-color:var(--bad)}
+#v-sys .cards{display:grid;gap:12px;grid-template-columns:1fr}
+@media (min-width:720px){#v-sys .cards{grid-template-columns:1fr 1fr}#v-sys .wide{grid-column:1/-1}}
+.big{font-size:34px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
+.big small{font-size:14px;font-weight:400;color:var(--dim);margin-left:4px}
+.big.warn{color:var(--warn)}.big.bad{color:var(--bad)}
+.lbl{color:var(--dim);font-size:13px;margin-bottom:4px}
+.spark{width:100%;height:54px;display:block;margin-top:8px}
+.cores{display:grid;grid-template-columns:repeat(auto-fit,minmax(70px,1fr));gap:6px;margin-top:10px}
+.core{font-size:11px;color:var(--dim)}.core i{display:block;height:6px;border-radius:3px;background:var(--panel2);margin-top:3px;overflow:hidden}.core i b{display:block;height:100%;background:var(--accent);transition:width .4s}
+.kv{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid var(--line);font-size:14px}.kv:last-child{border:0}.kv span:first-child{color:var(--dim)}
+.flag{padding:8px 10px;border-radius:8px;margin-top:8px;font-size:13px;background:color-mix(in srgb,var(--bad) 18%,var(--panel2))}
+.flag.old{background:color-mix(in srgb,var(--warn) 14%,var(--panel2))}
+.proc{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}.proc:last-child{border:0}.proc span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.proc span:last-child{color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums}
+.meter{height:8px;border-radius:4px;background:var(--panel2);overflow:hidden;margin-top:8px}.meter b{display:block;height:100%;background:var(--accent);transition:width .4s}
+.nodata{color:var(--dim);font-size:13px}
 /* ---- touch screens: bigger targets */
 @media (pointer:coarse){button{min-height:44px}.row{min-height:58px}input[type=range]{height:38px}.crumbs button{min-height:36px}}
 /* ---- phones held upright: tabs at the bottom (thumb reach), now-playing sized to fit the first screen */
@@ -137,7 +155,9 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
     <button data-v="library"><span class="i">📁</span><span>Library</span></button>
     <button data-v="playlists"><span class="i">🎶</span><span>Playlists</span></button>
     <button data-v="rec"><span class="i">✨</span><span>Recommender</span></button>
+    <button data-v="sys"><span class="i">📊</span><span>System</span></button>
   </nav>
+  <button id="chip" title="CPU and temperature of the player computer" hidden>…</button>
   <span id="dot" title="connection to the player"></span>
 </header>
 <div id="banner"></div>
@@ -188,6 +208,9 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
   </section>
 
   <section id="v-rec" class="view"><div id="recload" class="empty"><span class="spin" style="border-color:var(--dim);border-top-color:transparent"></span>Loading the recommender…</div><iframe id="recf" title="Recommender"></iframe></section>
+  <section id="v-sys" class="view">
+    <div id="sysbody"></div>
+  </section>
 </main>
 
 <div id="mini">
@@ -562,6 +585,59 @@ $("pl").addEventListener("click",e=>{
   ]);
 });
 
+/* ---------------------------------------------------------------- system monitor */
+const SYS={d:null,t:0,busy:false};
+const tone=(v,w,b)=>v==null?"":v>=b?"bad":v>=w?"warn":"";
+function spark(vals,max,color){
+  const v=(vals||[]).filter(x=>x!=null);if(v.length<2)return '<div class="spark"></div>';
+  const W=300,H=54,lo=0,hi=Math.max(max,...v),n=vals.length;
+  const pts=vals.map((x,i)=>x==null?null:[(i/(n-1))*W,H-2-(x-lo)/(hi-lo||1)*(H-4)]).filter(Boolean);
+  const line=pts.map(q=>q[0].toFixed(1)+","+q[1].toFixed(1)).join(" ");
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img"><polygon points="0,${H} ${line} ${pts[pts.length-1][0]},${H}" fill="${color}" opacity=".15"/><polyline points="${line}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+}
+const upfmt=s=>{if(s==null)return"–";const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?`${d}d ${h}h`:h?`${h}h ${m}m`:`${m}m`};
+function renderChip(d){
+  const c=$("chip");if(!d||!d.ok){c.hidden=true;return}
+  const t=d.temp_c,cp=d.cpu&&d.cpu.total;
+  c.hidden=false;c.textContent=(t!=null?Math.round(t)+"° · ":"")+(cp!=null?Math.round(cp)+"%":"…");
+  const tn=tone(t,65,75);c.className=tn||"";
+}
+function renderSys(d){
+  const el=$("sysbody");
+  if(!d){el.innerHTML='<div class="cards">'+['CPU','Memory','Temperature','Details'].map(n=>`<div class="card"><div class="lbl">${n}</div>${skel(2)}</div>`).join("")+"</div>";return}
+  if(!d.ok){el.innerHTML=`<div class="card empty">System numbers are not available here.<div class="sub" style="white-space:normal">${esc(d.reason||"")}</div></div>`;return}
+  const c=d.cpu,m=d.mem,h=d.hist||{},t=d.temp_c;
+  let o='<div class="cards">';
+  o+=`<div class="card"><div class="lbl">CPU</div>${c?`<div class="big ${tone(c.total,70,90)}">${Math.round(c.total)}<small>%</small></div>${spark(h.cpu,100,"var(--accent)")}
+    <div class="cores">${c.cores.map((x,i)=>`<div class="core">Core ${i+1} · ${Math.round(x)}%<i><b style="width:${x}%"></b></i></div>`).join("")}</div>`:'<div class="nodata">Measuring…</div>'}</div>`;
+  o+=`<div class="card"><div class="lbl">Memory</div>${m?`<div class="big ${tone(m.pct,80,92)}">${Math.round(m.pct)}<small>% · ${m.used_mb} of ${m.total_mb} MB</small></div>${spark(h.mem,100,"var(--ok)")}
+    ${m.swap_total_mb?`<div class="kv"><span>Swap in use</span><span>${m.swap_used_mb} of ${m.swap_total_mb} MB</span></div>`:""}`:'<div class="nodata">Not available</div>'}</div>`;
+  o+=`<div class="card"><div class="lbl">Temperature</div>${t!=null?`<div class="big ${tone(t,65,75)}">${t.toFixed(1)}<small>°C${t>=75?" · too hot, it will slow down":t>=65?" · warm":""}</small></div>${spark(h.temp,85,t>=75?"var(--bad)":t>=65?"var(--warn)":"var(--ok)")}`:'<div class="nodata">No temperature sensor found</div>'}`;
+  const th=d.throttled;
+  if(th){for(const x of th.now)o+=`<div class="flag">⚠ ${esc(x)}</div>`;for(const x of th.since_boot)o+=`<div class="flag old">${esc(x)}</div>`}
+  o+='</div>';
+  o+=`<div class="card"><div class="lbl">Details</div>
+    ${c&&c.mhz?`<div class="kv"><span>CPU speed</span><span>${c.mhz}${c.max_mhz?" of "+c.max_mhz:""} MHz</span></div>`:""}
+    ${d.load?`<div class="kv"><span>Load (1 / 5 / 15 min)</span><span>${d.load.join(" · ")}</span></div>`:""}
+    ${d.disk?`<div class="kv"><span>Disk free</span><span>${d.disk.free_gb} of ${d.disk.total_gb} GB</span></div>`:""}
+    <div class="kv"><span>Running for</span><span>${upfmt(d.uptime_s)}</span></div>
+    ${d.disk?`<div class="meter" title="disk used"><b style="width:${d.disk.pct}%;${d.disk.pct>90?"background:var(--bad)":""}"></b></div>`:""}</div>`;
+  o+=`<div class="card wide"><div class="lbl">What is running</div>${d.procs&&d.procs.length?d.procs.map(p=>`<div class="proc"><span>${esc(p.name)}</span><span>${Math.round(p.cpu)}% CPU · ${Math.round(p.mem_mb)} MB</span></div>`).join(""):'<div class="nodata">Nothing busy right now.</div>'}</div>`;
+  el.innerHTML=o+"</div>";
+}
+async function pollSys(full){
+  if(SYS.busy||document.hidden)return;SYS.busy=true;
+  try{
+    const r=await fetch("/api/system"+(full?"":"?history=0"));const d=await r.json();
+    SYS.d=d;SYS.t=Date.now();renderChip(d);if(curView==="sys")renderSys(d);
+  }catch(e){if(curView==="sys"&&!SYS.d)$("sysbody").innerHTML='<div class="card empty">Could not reach the page server.<br><button id="sysretry" style="margin-top:10px">Try again</button></div>'}
+  SYS.busy=false;
+}
+$("sysbody").addEventListener("click",e=>{if(e.target.id==="sysretry"){renderSys(null);pollSys(true)}});
+$("chip").onclick=()=>show("sys");
+setInterval(()=>{if(curView==="sys")pollSys(true);else if(Date.now()-SYS.t>8000)pollSys(false)},2000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)pollSys(curView==="sys")});
+
 /* ---------------------------------------------------------------- tabs */
 let curView="player";const loaded={};
 function show(v){
@@ -573,13 +649,15 @@ function show(v){
   if(v==="rec"){if(!f.getAttribute("src")){$("recload").style.display="block";f.src="/status"}}else if(f.getAttribute("src")){$("recload").style.display="none";f.removeAttribute("src");f.contentWindow&&f.contentWindow.location.replace("about:blank")}
   if(v==="library"&&!loaded.lib){loaded.lib=1;browse("")}
   if(v==="playlists"&&!loaded.pl){loaded.pl=1;loadPlaylists(null)}
+  if(v==="sys"){renderSys(SYS.d&&SYS.d.hist?SYS.d:null);pollSys(true)}
   history.replaceState(null,"","#"+v);
   window.scrollTo(0,0);
 }
 $("tabs").addEventListener("click",e=>{const b=e.target.closest("[data-v]");if(b)show(b.dataset.v)});
 $("recf").onload=()=>{if($("recf").getAttribute("src"))$("recload").style.display="none"};
 $("queue").innerHTML=skel(6);$("lib").innerHTML=skel(8);$("pl").innerHTML=skel(5);
-const hv=location.hash.slice(1);if(["library","playlists","rec"].includes(hv))show(hv);
+const hv=location.hash.slice(1);if(["library","playlists","rec","sys"].includes(hv))show(hv);
+pollSys(false);
 connect();
 </script>
 </body>

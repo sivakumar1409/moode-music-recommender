@@ -243,7 +243,7 @@ def helper_info():
 UI_DIR = Path(__file__).resolve().parent / "ui"
 _static_cache = {}
 HOOKS = {"server": server_info, "helper": helper_info, "reload": None, "learning": None, "learning_toggle": None,
-         "player": None}
+         "player": None, "sysmon": None}
 
 
 def status():
@@ -572,6 +572,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._stream()
         if url.path.startswith("/api/player/"):
             return self._player("GET")
+        if url.path == "/api/system":                           # CPU, memory, temperature (sysmon.py)
+            sm = HOOKS.get("sysmon")
+            if sm is None:
+                return self._send(200, {"ok": False, "reason": "the system monitor is not running"})
+            want = urllib.parse.parse_qs(url.query).get("history", ["1"])[0] != "0"
+            return self._send(200, sm.snapshot(want))
         if url.path in ("/", "/index.html"):
             return self._static("app.html")
         if url.path == "/status":

@@ -30,6 +30,7 @@ import config
 import logsetup
 import moode_helper
 import player as player_mod
+import sysmon
 import server
 import taste
 import webui
@@ -79,8 +80,10 @@ def build(args):
             return True, "Reloaded." if out["reloaded"] else "Already up to date."
         return False, f"Reload failed: {out.get('error')}"
 
+    monitor = sysmon.Sampler(data_dir=str(config.DATA)).start()
     webui.HOOKS.update(server=server_info, helper=helper_info, reload=reload_info, learning=state.learning_info,
-                       learning_toggle=lambda on: (taste.set_enabled(on), state.refresh_taste()), player=player)
+                       learning_toggle=lambda on: (taste.set_enabled(on), state.refresh_taste()), player=player,
+                       sysmon=monitor)
 
     class Handler(webui.Handler):
         def do_GET(self):
