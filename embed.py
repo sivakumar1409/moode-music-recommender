@@ -141,7 +141,8 @@ def main():
             i += 1
             if err:
                 failed += 1
-                store.mark_failed(lib, emb, rel, err)           # not retried until the file changes
+                if "timed out" not in err:                      # a timeout is the share being slow, not a bad file: try again next time
+                    store.mark_failed(lib, emb, rel, err)       # not retried until the file changes
                 print(f"  skip {rel}: {err}", flush=True)
                 continue
             t_song = time.time()
