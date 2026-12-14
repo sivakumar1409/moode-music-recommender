@@ -242,10 +242,12 @@ If the same songs have different folder paths on the two machines (for example t
 
 ## Updating from the page ("Update now")
 
-The **System** tab has a *Software update* card: it shows the installed version and the newest one on GitHub, and **Update now**
-downloads the code from the `main` branch and installs it. What happens, in order:
+The **System** tab has a *Software update* card: it shows the installed version number and the newest **release** on GitHub, and
+**Update now** downloads that release and installs it. Releases, not branches: pushing to `main` changes nothing on installed
+copies until you publish a new release (see "Versions and releases" below). What happens, in order:
 
-1. Downloads the archive and checks it (a bad or incomplete download changes nothing).
+1. Looks up the newest release, downloads it and checks it (a bad or incomplete download, or a release whose `VERSION` does not
+   match its tag, changes nothing).
 2. Saves the current code to `data/previous-code.tgz`.
 3. Unpacks the new code over the old. `data/`, `.venv`, `hf_cache` and `musicrec.env` are never touched.
 4. Runs `install.sh --quick`: Python packages, service files, restart. No apt, no model download, no library scan.
@@ -254,9 +256,26 @@ downloads the code from the `main` branch and installs it. What happens, in orde
 Music keeps playing during an update (MPD is separate), but the page is gone for about a minute. It is refused while the
 embedder runs. Progress: `data/selfupdate.json`; log: `data/selfupdate.log`.
 
-- It installs the branch in `MUSICREC_UPDATE_REF` in `musicrec.env` (default `main`; the installer's `--update-ref NAME` sets it).
-  If this copy was installed from another branch, the card warns that updating replaces it.
+- A copy that is already at the newest version (or newer, such as a development copy) is left alone: it is never downgraded.
 - It needs the service files from the installer: run the installer command once more after the first install of this feature
   (the button then works). The sudo rule allows exactly one more command: starting `musicrec-selfupdate.service`.
 - Anyone on your network who can open the page can start an update (as with the embedder buttons). The only source is the
   GitHub repository above, over HTTPS.
+
+## Versions and releases
+
+The version is a number, `MAJOR.MINOR.PATCH`, written in the file `VERSION` (for example `1.2.0`). The About card and the page
+footer show it; `GET /api/version` returns it. A **release** is a git tag `v1.2.0` (with a GitHub Release page if you like).
+Fresh installs (`bootstrap.sh`) and the page's **Update now** both take the newest release, never an unfinished state of `main`.
+
+- **Patch** (1.2.1): fixes. **Minor** (1.3.0): new features. **Major** (2.0.0): something that needs action from you
+  (for example a change of data format).
+- While you work, add a line to `CHANGELOG.md` under `## Unreleased` for each change.
+- To release, from `main` with a clean tree: `./release.sh minor` (or `patch`, `major`, or an exact number like `1.4.0`).
+  It runs the tests, writes the number into `VERSION`, dates the changelog, commits "Release 1.3.0" and tags `v1.3.0`.
+  Then `git push origin main v1.3.0`, or run it with `--push` (asks first, and creates the GitHub Release from the changelog notes
+  if the `gh` tool is installed). A plain tag is enough for updates; the Release page only adds the notes shown on the update card.
+- `./release.sh ... --allow-branch` releases from another branch (for a trial); `--skip-tests` skips the test run.
+- Until the first release exists, the update card says "No release has been published yet", and `bootstrap.sh` falls back to `main`.
+- Copies installed before version numbers (their `VERSION` holds a commit id) show "no version number" and are offered the newest
+  release once. The installer command has to be run once for the new updater to take over.

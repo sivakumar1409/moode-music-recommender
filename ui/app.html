@@ -270,11 +270,11 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
       <div class="by" style="margin-top:9px">by Avis Labs</div>
       <div style="margin-top:18px;font:600 18px/1.2 var(--brand)">Deeper moOde</div>
       <div class="nodata" style="margin:6px auto 0;max-width:420px;line-height:1.5">Adds recommendations, a live system monitor and a faster player to the moOde audio player. Built to work with moOde; not an official moOde product.</div>
-      <div class="nodata" id="aboutver" style="margin-top:10px">Deeper moOde</div>
+      <div class="nodata" id="aboutver" style="margin-top:10px">Version …</div>
       <div class="seg" id="themeseg" style="margin:14px auto 0;max-width:320px" role="group" aria-label="Appearance"><button data-t="auto">Auto</button><button data-t="light">Light</button><button data-t="dark">Dark</button></div>
     </div>
   </section>
-  <footer id="foot">© Avis Labs. Listen Deeper is a brand of Avis Labs.</footer>
+  <footer id="foot">© Avis Labs. Listen Deeper is a brand of Avis Labs.<span id="footver"></span></footer>
 </main>
 
 <div id="mini">
@@ -739,8 +739,9 @@ $("themeseg").addEventListener("click",e=>{const b=e.target.closest("[data-t]");
 setTheme(themePref());
 
 /* ---------------------------------------------------------------- software update */
+function setVer(v){const t=v?"Version "+v:"Version not recorded";$("aboutver").textContent=t;const f=$("footver");if(f)f.textContent=v?" · v"+v:""}
+fetch("/api/version").then(r=>r.json()).then(j=>setVer(j.version)).catch(()=>{});
 const UPD={d:null,confirm:false,t0:0,waiting:false,timer:0,err:""};
-const sha7=s=>s?String(s).slice(0,7):"";
 const dfmt=v=>{try{const d=new Date(typeof v==="number"?v*1000:v);return isNaN(d)?"":d.toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric"})}catch(e){return""}};
 function renderUpd(){
   const el=$("upd"),d=UPD.d;
@@ -750,20 +751,19 @@ function renderUpd(){
   const running=UPD.waiting||d.running;
   let o='<div class="lbl">Software update</div>';
   const badge=running?"":d.update_available===false?'<span class="upd-badge ok">Up to date</span>':d.update_available?'<span class="upd-badge new">Update available</span>':"";
-  o+=`<div class="kv"><span>Installed</span><span>${inst?esc(sha7(inst.sha))+" · "+esc(inst.ref||"")+(inst.at?" · "+esc(dfmt(inst.at)):""):"not recorded"}${badge}</span></div>`;
-  o+=`<div class="kv"><span>Latest on ${esc(d.ref)}</span><span>${lat.error?esc(lat.error):esc(sha7(lat.sha))+(lat.date?" · "+esc(dfmt(lat.date)):"")}</span></div>`;
-  if(lat.message&&!lat.error)o+=`<div class="nodata" style="margin-top:6px;overflow-wrap:anywhere">“${esc(lat.message)}”</div>`;
-  if(!inst)o+='<div class="nodata" style="margin-top:6px">This copy was installed before the page could record its version, so the update is always offered once.</div>';
-  if(d.other_branch&&!running)o+=`<div class="warnbox">⚠ This copy was installed from <b>${esc(inst.ref)}</b>, but “Update now” installs <b>${esc(d.ref)}</b>. Anything that exists only on ${esc(inst.ref)} (for example parts of this page) will be replaced by what is on ${esc(d.ref)}.</div>`;
+  o+=`<div class="kv"><span>Installed</span><span>${inst?"version "+esc(inst):"no version number"}${badge}</span></div>`;
+  o+=`<div class="kv"><span>Newest release</span><span>${lat.error?esc(lat.error):"version "+esc(lat.version)+(lat.date?" · "+esc(dfmt(lat.date)):"")}</span></div>`;
+  if(lat.notes&&!lat.error)o+=`<div class="nodata" style="margin-top:6px;white-space:pre-line;overflow-wrap:anywhere;max-height:9em;overflow:auto">${esc(lat.notes)}</div>`;
+  if(!inst)o+='<div class="nodata" style="margin-top:6px">This copy was installed before releases had version numbers, so the newest release is offered once.</div>';
   if(running){
     const ph=fresh&&last&&last.message?last.message:"Starting the update…";
     o+=`<div class="warnbox" style="display:flex;gap:10px;align-items:center"><span class="spin" style="margin:0;border-color:var(--text);border-top-color:transparent;flex:none"></span><span>${esc(ph)}<br><span class="nodata">The page goes away for a minute while the program restarts, then comes back by itself. Music keeps playing.</span></span></div>`;
   }else{
     if(UPD.err)o+=`<div class="errbox">${esc(UPD.err)}</div>`;
     else if(fresh&&last&&last.ok===false)o+=`<div class="errbox"><b>The last update failed.</b> ${esc(last.message||"")}</div>`;
-    else if(last&&last.ok===true&&last.to&&inst&&last.to===inst.sha)o+=`<div class="nodata" style="margin-top:6px">Last update: ${esc(last.message||"done")}.</div>`;
+    else if(last&&last.ok===true&&last.to&&inst&&last.to===inst)o+=`<div class="nodata" style="margin-top:6px">Last update: ${esc(last.message||"done")}.</div>`;
     if(!d.supported)o+='<div class="nodata" style="margin-top:6px">Updating from here works on the Raspberry Pi install (it needs the system service). Elsewhere, run the installer command again.</div>';
-    if(UPD.confirm)o+=`<div class="warnbox">The program is downloaded from GitHub (<b>${esc(d.ref)}</b>) and installed. This page and the recommender restart for about a minute. <b>Music keeps playing</b>, but you can't control it from here meanwhile. If the new version does not start, the old one is put back automatically. Your settings and data are not touched.</div>
+    if(UPD.confirm)o+=`<div class="warnbox">Release <b>${esc(lat.version||"")}</b> is downloaded from GitHub and installed. This page and the recommender restart for about a minute. <b>Music keeps playing</b>, but you can't control it from here meanwhile. If the new version does not start, the old one is put back automatically. Your settings and data are not touched.</div>
       <div class="btnrow"><button id="updgo" class="primary">Yes, update now</button><button id="updno">Cancel</button></div>`;
     else o+=`<div class="btnrow"><button id="updcheck">Check for updates</button><button id="updask" class="primary" ${d.supported?"":"disabled"}>Update now</button></div>`;
   }
@@ -772,7 +772,7 @@ function renderUpd(){
 async function loadUpd(refresh){
   try{
     const r=await fetch("/api/selfupdate"+(refresh?"?refresh=1":""));UPD.d=await r.json();
-    $("aboutver").textContent="Deeper moOde"+(UPD.d.installed?" · version "+sha7(UPD.d.installed.sha):"");
+    setVer(UPD.d.installed);
     if(UPD.waiting){
       const l=UPD.d.last;
       if(l&&l.started>=UPD.t0-10&&l.ok===true){UPD.waiting=false;toast("Updated. Reloading…");setTimeout(()=>location.reload(),1200)}

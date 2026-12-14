@@ -612,6 +612,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._stream()
         if url.path.startswith("/api/player/"):
             return self._player("GET")
+        if url.path == "/api/version":                          # the installed version number (VERSION file)
+            return self._send(200, {"name": "Deeper moOde", "version": selfupdate.installed()})
         if url.path == "/api/selfupdate":                       # what is installed, what is new on GitHub, update progress
             q = urllib.parse.parse_qs(url.query)
             return self._send(200, selfupdate.status(refresh=q.get("refresh", ["0"])[0] == "1"))

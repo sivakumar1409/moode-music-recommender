@@ -359,23 +359,23 @@ def main():
         # software update card
         vf = Path(tempfile.mkdtemp(prefix="ver-")) / "VERSION"
         su.VERSION_FILE = vf
-        vf.write_text(json.dumps({"sha": "a" * 40, "ref": "main", "at": time.time() - 86400}))
-        newsha = "b" * 40
-        su.latest = lambda force=False: {"sha": newsha, "message": "Faster page and a System tab", "date": "2026-12-14T00:00:00Z", "ref": "main"}
+        vf.write_text("1.0.0\n")
+        newver = "1.1.0"
+        su.latest = lambda force=False: {"tag": "v1.1.0", "version": newver, "notes": "Faster page and a System tab", "date": "2026-12-14T00:00:00Z", "url": ""}
         sf = config.DATA / "selfupdate.json"
         def write_state(phase, msg, ok=None):
-            d = {"phase": phase, "message": msg, "from": "a" * 40, "to": newsha, "started": time.time(), "updated": time.time()}
+            d = {"phase": phase, "message": msg, "from": "1.0.0", "to": newver, "started": time.time(), "updated": time.time()}
             if ok is not None:
                 d["ok"] = ok
             sf.write_text(json.dumps(d))
         def good_start(embedder_running=False):
             def go():
-                write_state("downloading", "Downloading the latest code (main) from GitHub")
+                write_state("downloading", "Downloading v1.1.0 from GitHub")
                 time.sleep(1.5)
                 write_state("installing", "Installing the new version (this restarts the page; music keeps playing)")
                 time.sleep(1.5)
-                vf.write_text(json.dumps({"sha": newsha, "ref": "main", "at": time.time()}))
-                write_state("done", "Updated to bbbbbbb", True)
+                vf.write_text(newver + "\n")
+                write_state("done", "Updated to version 1.1.0", True)
             threading.Thread(target=go, daemon=True).start()
             return True, "Update started."
         su.start = good_start
@@ -386,8 +386,9 @@ def main():
         pg.click("[data-v=sys]")
         pg.wait_for_selector("#upd .upd-badge", timeout=6000)
         txt = pg.inner_text("#upd")
-        check("aaaaaaa" in txt and "bbbbbbb" in txt and "Update available" in txt and "Faster page" in txt,
-              "the update card shows the installed version, the newest one on GitHub and that an update is available")
+        check("version 1.0.0" in txt and "version 1.1.0" in txt and "Update available" in txt and "Faster page" in txt and "aaaaaaa" not in txt,
+              "the update card shows the installed version number, the newest release (with its notes) and that an update is available")
+        check("Version 1.0.0" in pg.inner_text("#about") and "v1.0.0" in pg.inner_text("#foot"), "the About card and the footer show the version number")
         pg.click("#updask")
         check("Music keeps playing" in pg.inner_text("#upd") and "put back automatically" in pg.inner_text("#upd"), "'Update now' first explains what will happen")
         pg.click("#updno")
@@ -401,10 +402,10 @@ def main():
         with pg.expect_navigation(timeout=15000):
             pass                                           # the page reloads itself when the update reports success
         pg.wait_for_selector("#upd .upd-badge", timeout=8000)
-        check("Up to date" in pg.inner_text("#upd") and "bbbbbbb" in pg.inner_text("#upd"), "after the update the page reloads and shows the new version, up to date")
+        check("Up to date" in pg.inner_text("#upd") and "version 1.1.0" in pg.inner_text("#upd") and "v1.1.0" in pg.inner_text("#foot"), "after the update the page reloads and shows the new version, up to date")
         # a failed update
         sf.unlink()
-        vf.write_text(json.dumps({"sha": "a" * 40, "ref": "main", "at": time.time()}))
+        vf.write_text("1.0.0\n")
         def bad_start(embedder_running=False):
             threading.Timer(0.8, lambda: write_state("failed", "the installer failed: the previous version was restored", False)).start()
             return True, "Update started."
@@ -419,13 +420,20 @@ def main():
         pg.click("#updask"); pg.click("#updgo")
         pg.wait_for_function("document.getElementById('upd').innerText.includes('embedder is running')", timeout=5000)
         check(pg.locator("#updask").count() == 1, "a refusal is shown in words and nothing is left spinning")
-        # installed from another branch than the update branch
-        vf.write_text(json.dumps({"sha": "a" * 40, "ref": "player-ui", "at": time.time()}))
-        os.environ["MUSICREC_UPDATE_REF"] = "main"
+        # installed before version numbers existed (VERSION in the old commit format)
+        vf.write_text(json.dumps({"sha": "a" * 40, "ref": "main", "at": 1}))
         pg.click("[data-v=player]"); pg.click("[data-v=sys]")
-        pg.wait_for_selector("#upd .warnbox", timeout=5000)
-        check("player-ui" in pg.inner_text("#upd .warnbox") and "replaced" in pg.inner_text("#upd .warnbox"),
-              "a copy installed from another branch is warned that updating replaces it")
+        pg.wait_for_selector("#upd .upd-badge", timeout=5000)
+        check("no version number" in pg.inner_text("#upd") and "Update available" in pg.inner_text("#upd"), "a copy from before version numbers says so and is offered the newest release")
+        # no release published yet
+        su.latest = lambda force=False: {"error": "No release has been published yet."}
+        pg.click("[data-v=player]"); pg.click("[data-v=sys]")
+        pg.wait_for_function("document.getElementById('upd').innerText.includes('No release')", timeout=5000)
+        check("Update available" not in pg.inner_text("#upd"), "with no release published the card says so and does not claim an update")
+        su.latest = lambda force=False: {"tag": "v1.1.0", "version": newver, "notes": "Faster page and a System tab", "date": "2026-12-14T00:00:00Z", "url": ""}
+        vf.write_text("1.0.0\n")
+        pg.click("[data-v=player]"); pg.click("[data-v=sys]")
+        pg.wait_for_selector("#upd .upd-badge", timeout=5000)
         pg.set_viewport_size({"width": 390, "height": 844})
         check(pg.evaluate(fits), "the update card fits a phone")
         pg.set_viewport_size({"width": 1100, "height": 800})

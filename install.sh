@@ -17,7 +17,6 @@
 #   --user NAME          Linux user the services run as (default: the user who ran sudo)
 #   --yes                never ask questions, use defaults
 #   --enable-timer       switch the 2-hourly scan/embed timer on even if lots of songs still need embedding
-#   --update-ref NAME    branch or tag the web page's "Update now" button installs from (default main)
 #   --quick              an update of the code only: no apt, no model download, no scan, no self-check (used by the updater)
 #   --skip-apt  --skip-model  --no-systemd    (for testing)
 set -euo pipefail
@@ -36,7 +35,7 @@ die()  { printf '\n\033[31mERROR: %s\033[0m\n(full log: %s)\n' "$*" "$LOG"; exit
 
 # ---------------------------------------------------------------- settings: existing file < flags < questions
 MUSICREC_AUTO_DRIVES="1"; MUSICREC_MODEL="clap"; MUSICREC_LIBRARY=""; MUSICREC_PORT="8780"; MUSICREC_HOST="0.0.0.0"
-MPD_HOST=""; MPD_PORT="6600"; MPD_PASSWORD=""; MPD_PREFIX=""; MUSICREC_QUEUE_AHEAD="2"; MUSICREC_UPDATE_REF=""
+MPD_HOST=""; MPD_PORT="6600"; MPD_PASSWORD=""; MPD_PREFIX=""; MUSICREC_QUEUE_AHEAD="2";
 if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
 # settings of an older install (separate server on 8765, local only) -> the all-in-one program's defaults
 [ "$MUSICREC_PORT" != "8765" ] || MUSICREC_PORT="8780"
@@ -54,7 +53,6 @@ while [ $# -gt 0 ]; do
     --user) RUN_USER="$2"; shift 2 ;;
     --yes) YES=1; shift ;;
     --quick) QUICK=1; shift ;;
-    --update-ref) MUSICREC_UPDATE_REF="$2"; shift 2 ;;
     --enable-timer) ENABLE_TIMER=1; shift ;;
     --requirements) REQS="$2"; shift 2 ;;
     --skip-apt) SKIP_APT=1; shift ;;
@@ -203,7 +201,6 @@ MPD_PREFIX="$MPD_PREFIX"
 MUSICREC_QUEUE_AHEAD="$MUSICREC_QUEUE_AHEAD"
 MUSICREC_AUTO_DRIVES="$MUSICREC_AUTO_DRIVES"
 EOF
-[ -z "$MUSICREC_UPDATE_REF" ] || echo "MUSICREC_UPDATE_REF=\"$MUSICREC_UPDATE_REF\"" >> "$ENV_FILE"
 chown "$RUN_USER" "$ENV_FILE" 2>/dev/null || true
 umask 022
 chmod +x "$PROJECT/install.sh" "$PROJECT/uninstall.sh" "$PROJECT/bin/musicrec" "$PROJECT/deploy/selfupdate.sh" 2>/dev/null || true

@@ -7,14 +7,14 @@
 #
 # Environment (optional):
 #   MUSICREC_DIR     where to put the code   (default: ~/music-recommender of the sudo user)
-#   MUSICREC_REF     branch or tag to fetch  (default: main)
+#   MUSICREC_REF     release tag, tag or branch to fetch  (default: the newest release; main if there is none yet)
 #   GITHUB_TOKEN     only needed if the repository is private
 #
 # Re-running is safe: it updates the code and keeps data/, .venv, hf_cache and musicrec.env.
 set -euo pipefail
 
 REPO="sivakumar1409/moode-music-recommender"
-REF="${MUSICREC_REF:-main}"
+REF="${MUSICREC_REF:-}"
 
 [ "$(id -u)" -eq 0 ] || { echo "Run with sudo:  curl -fsSL <url> | sudo bash -s -- [install options]" >&2; exit 1; }
 USER_NAME="${SUDO_USER:-}"
@@ -28,6 +28,11 @@ command -v curl >/dev/null || { apt-get update -qq && apt-get install -y -qq cur
 command -v tar  >/dev/null || { echo "tar is missing" >&2; exit 1; }
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+if [ -z "$REF" ]; then                       # the newest release (a Release, or else the highest vX.Y.Z tag), not whatever is on main
+  REF="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null | grep -o '"tag_name": *"[^"]*"' | head -1 | cut -d'"' -f4 || true)"
+  [ -n "$REF" ] || REF="$(curl -fsSL "https://api.github.com/repos/$REPO/tags?per_page=100" 2>/dev/null | grep -o '"name": *"v[0-9][0-9.]*"' | cut -d'"' -f4 | sort -V | tail -1 || true)"
+  [ -n "$REF" ] || { REF=main; echo "No release has been published yet: using the main branch."; }
+fi
 URL="https://codeload.github.com/$REPO/tar.gz/$REF"
 AUTH=(); [ -n "${GITHUB_TOKEN:-}" ] && AUTH=(-H "Authorization: Bearer $GITHUB_TOKEN")
 echo "Downloading $REPO ($REF) ..."
@@ -39,10 +44,8 @@ fi
 
 mkdir -p "$DEST"
 tar -xzf "$TMP/src.tgz" -C "$DEST" --strip-components=1   # overwrites code only; data/ .venv etc. are not in the archive
-SHA="$(gzip -dc "$TMP/src.tgz" 2>/dev/null | head -c 4096 | grep -a -o 'comment=[0-9a-f]\{40\}' | head -1 | cut -d= -f2 || true)"
-[ -z "$SHA" ] || printf '{"sha":"%s","ref":"%s","at":%s}\n' "$SHA" "$REF" "$(date +%s)" > "$DEST/VERSION"
 chown -R "$USER_NAME" "$DEST"
-echo "Code is in $DEST"
+echo "Code is in $DEST (version $(head -1 "$DEST/VERSION" 2>/dev/null || echo unknown))"
 
 cd "$DEST"
 exec bash install.sh --user "$USER_NAME" "$@"

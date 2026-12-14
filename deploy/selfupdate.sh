@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Self-update: download the latest code from GitHub and install it. Started as root by musicrec-selfupdate.service
+# Self-update: download the newest RELEASE (git tag vMAJOR.MINOR.PATCH) from GitHub and install it. Started as root by musicrec-selfupdate.service
 # (the web page's "Update now" button starts that service). It is a separate service on purpose: the install restarts
 # the web app, and this keeps going while that happens.
 #
 #   selfupdate.sh USER PROJECT_DIR
 #
-# Environment (all optional): MUSICREC_UPDATE_REF (branch or tag, default main), MUSICREC_DATA (default PROJECT/data),
-#   MUSICREC_UPDATE_URL (a different archive URL; for tests), MUSICREC_UPDATE_INSTALL (a different install command; for tests).
+# Environment (all optional): MUSICREC_DATA (default PROJECT/data); for tests: MUSICREC_UPDATE_TAG (skip asking GitHub which
+#   release is newest), MUSICREC_UPDATE_URL (a different archive URL), MUSICREC_UPDATE_INSTALL (a different install command).
 # Safe by design: code only. data/, .venv, hf_cache and musicrec.env are never in the archive and are never touched.
 # If the install fails, the previous code is put back and the service is restarted, and the page says so.
 set -uo pipefail
@@ -14,15 +14,15 @@ set -uo pipefail
 RUN_USER="${1:?usage: selfupdate.sh USER PROJECT_DIR}"
 PROJECT="${2:?usage: selfupdate.sh USER PROJECT_DIR}"
 REPO="sivakumar1409/moode-music-recommender"
-REF="${MUSICREC_UPDATE_REF:-main}"
+TAG="${MUSICREC_UPDATE_TAG:-}"
+REF="$TAG"
 DATA="${MUSICREC_DATA:-$PROJECT/data}"
-URL="${MUSICREC_UPDATE_URL:-https://codeload.github.com/$REPO/tar.gz/$REF}"
 STATE="$DATA/selfupdate.json"
 LOG="$DATA/selfupdate.log"
 mkdir -p "$DATA"
 
 STARTED="$(date +%s)"
-FROM="unknown"; [ -f "$PROJECT/VERSION" ] && FROM="$(grep -o '"sha": *"[0-9a-f]*"' "$PROJECT/VERSION" | grep -o '[0-9a-f]\{7,40\}' | head -1)"
+FROM="$(head -1 "$PROJECT/VERSION" 2>/dev/null | tr -d ' \r' | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' | sed 's/^v//')"; FROM="${FROM:-unknown}"
 TO=""
 log() { printf '%s  %s\n' "$(date '+%F %T')" "$*" | tee -a "$LOG"; }
 state() {   # state PHASE "message" [ok]   ok: true / false once finished, absent while running
@@ -37,13 +37,19 @@ exec 9>"$DATA/selfupdate.lock"
 flock -n 9 || { log "another update is already running"; exit 0; }
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-log "update from $REF started (installed: $FROM)"
+# ---- 0. which release is newest?
+state checking "Looking up the newest release on GitHub"
+if [ -z "$TAG" ]; then
+  TAG="$(python3 "$PROJECT/versioning.py" latest 2>"$TMP/why")" || fail "$(cat "$TMP/why" 2>/dev/null | head -1 | cut -c1-200)"
+  [ -n "$TAG" ] || fail "no release found on GitHub"
+fi
+REF="$TAG"
+log "update started (installed: $FROM, newest release: $TAG)"
 
 # ---- 1. download
-state downloading "Downloading the latest code ($REF) from GitHub"
-curl -fsSL --retry 2 --connect-timeout 15 --max-time 300 "$URL" -o "$TMP/src.tgz" || fail "download failed: is the internet reachable from the Pi, and does '$REF' exist?"
-TO="$(gzip -dc "$TMP/src.tgz" 2>/dev/null | head -c 4096 | grep -a -o 'comment=[0-9a-f]\{40\}' | head -1 | cut -d= -f2)"
-log "downloaded ${TO:0:7}"
+state downloading "Downloading $TAG from GitHub"
+URL="${MUSICREC_UPDATE_URL:-https://codeload.github.com/$REPO/tar.gz/refs/tags/$TAG}"
+curl -fsSL --retry 2 --connect-timeout 15 --max-time 300 "$URL" -o "$TMP/src.tgz" || fail "download failed: is the internet reachable from the Pi, and does the release '$TAG' exist?"
 
 # ---- 2. check the archive before touching anything
 state checking "Checking the download"
@@ -52,8 +58,14 @@ TOP="$(head -1 "$TMP/list" | cut -d/ -f1)"
 for f in install.sh musicrec_app.py webui.py update.py; do
   grep -qx "$TOP/$f" "$TMP/list" || fail "the download is missing $f: not touching the installed copy"
 done
-if [ -n "$TO" ] && [ "$TO" = "$FROM" ] && [ "${MUSICREC_UPDATE_FORCE:-0}" != 1 ]; then
-  log "already at ${TO:0:7}: nothing to do"; state done "Already up to date" true; exit 0
+TO="$(tar -xzOf "$TMP/src.tgz" "$TOP/VERSION" 2>/dev/null | head -1 | tr -d ' \r')"
+TO="${TO#v}"
+[ "$TO" = "${TAG#v}" ] || fail "the release $TAG contains version '${TO:-none}': it was not tagged correctly, not installing it"
+log "downloaded version $TO"
+if [ "$FROM" != unknown ] && [ "${MUSICREC_UPDATE_FORCE:-0}" != 1 ]; then
+  CMP="$(python3 "$PROJECT/versioning.py" cmp "$TO" "$FROM" 2>/dev/null || echo 1)"
+  if [ "$CMP" = 0 ]; then log "already at $FROM: nothing to do"; state done "Already up to date ($FROM)" true; exit 0; fi
+  if [ "$CMP" = -1 ]; then log "installed $FROM is newer than the release $TO: nothing to do"; state done "This copy ($FROM) is newer than the newest release ($TO): nothing to do" true; exit 0; fi
 fi
 
 # ---- 3. back up the current code (not data, not the environment) so a failure can be undone
@@ -87,8 +99,6 @@ if [ "$RC" -ne 0 ]; then
 fi
 
 # ---- 5. record the new version, wait for the app to answer
-printf '{"sha":"%s","ref":"%s","at":%s}\n' "${TO:-unknown}" "$REF" "$(date +%s)" > "$PROJECT/VERSION"
-chown "$RUN_USER" "$PROJECT/VERSION" 2>/dev/null || true
 state restarting "Waiting for the player page to come back"
 PORT="$(grep -o 'MUSICREC_PORT="[0-9]*"' "$PROJECT/musicrec.env" 2>/dev/null | grep -o '[0-9]\+' | head -1)"
 if [ -z "${MUSICREC_UPDATE_INSTALL:-}" ]; then
@@ -98,9 +108,8 @@ if [ -z "${MUSICREC_UPDATE_INSTALL:-}" ]; then
   done
   if ! curl -fsS --max-time 3 "http://127.0.0.1:${PORT:-8780}/health" >/dev/null 2>&1; then
     restore
-    printf '{"sha":"%s","ref":"%s","at":%s}\n' "${FROM:-unknown}" "$REF" "$(date +%s)" > "$PROJECT/VERSION"
     fail "the new version did not start: the previous version was restored"
   fi
 fi
-log "updated ${FROM:0:7} -> ${TO:0:7}"
-state done "Updated to ${TO:0:7}" true
+log "updated $FROM -> $TO"
+state done "Updated to version $TO" true
