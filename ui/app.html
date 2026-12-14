@@ -13,10 +13,10 @@
 <title>Avis Labs Player</title>
 <script>try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
 <style>
-:root{--bg:#F4F1EA;--panel:#FBF9F5;--panel2:#ECE7DC;--line:#D9D2C3;--text:#121417;--dim:#5F5849;--accent:#23706E;--onaccent:#FFFFFF;--brass:#B8864B;--brasttext:#7A5529;--ok:#23706E;--bad:#A8322A;--warn:#7A5529;--plate:transparent;--platepad:0px;--toastbg:#121417;--toastfg:#F4F1EA;--scrim:#0006;--r:14px;color-scheme:light;
+:root{--bg:#F4F1EA;--panel:#FBF9F5;--panel2:#ECE7DC;--line:#D9D2C3;--text:#121417;--dim:#5F5849;--accent:#23706E;--onaccent:#FFFFFF;--brass:#B8864B;--brasttext:#7A5529;--ok:#23706E;--bad:#A8322A;--warn:#7A5529;--plate:transparent;--platek:0;--toastbg:#121417;--toastfg:#F4F1EA;--scrim:#0006;--r:14px;color-scheme:light;
   --sans:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--brand:Manrope,Inter,system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#121417;--panel:#1A1D21;--panel2:#23272C;--line:#30353B;--text:#F4F1EA;--dim:#A39B8B;--accent:#3FA9A6;--onaccent:#0E1114;--brass:#D9B27E;--brasttext:#D9B27E;--ok:#4CC3A0;--bad:#FF8A80;--warn:#D9B27E;--plate:#F4F1EA;--platepad:5px;--toastbg:#F4F1EA;--toastfg:#121417;--scrim:#000a;color-scheme:dark;}}
-:root[data-theme=dark]{--bg:#121417;--panel:#1A1D21;--panel2:#23272C;--line:#30353B;--text:#F4F1EA;--dim:#A39B8B;--accent:#3FA9A6;--onaccent:#0E1114;--brass:#D9B27E;--brasttext:#D9B27E;--ok:#4CC3A0;--bad:#FF8A80;--warn:#D9B27E;--plate:#F4F1EA;--platepad:5px;--toastbg:#F4F1EA;--toastfg:#121417;--scrim:#000a;color-scheme:dark;}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#121417;--panel:#1A1D21;--panel2:#23272C;--line:#30353B;--text:#F4F1EA;--dim:#A39B8B;--accent:#3FA9A6;--onaccent:#0E1114;--brass:#D9B27E;--brasttext:#D9B27E;--ok:#4CC3A0;--bad:#FF8A80;--warn:#D9B27E;--plate:#F4F1EA;--platek:.14;--toastbg:#F4F1EA;--toastfg:#121417;--scrim:#000a;color-scheme:dark;}}
+:root[data-theme=dark]{--bg:#121417;--panel:#1A1D21;--panel2:#23272C;--line:#30353B;--text:#F4F1EA;--dim:#A39B8B;--accent:#3FA9A6;--onaccent:#0E1114;--brass:#D9B27E;--brasttext:#D9B27E;--ok:#4CC3A0;--bad:#FF8A80;--warn:#D9B27E;--plate:#F4F1EA;--platek:.14;--toastbg:#F4F1EA;--toastfg:#121417;--scrim:#000a;color-scheme:dark;}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/1.4 var(--sans);-webkit-tap-highlight-color:transparent}
@@ -31,11 +31,18 @@ input[type=text],input[type=search]{font:inherit;font-size:16px;color:inherit;ba
 input[type=range]{width:100%;accent-color:var(--brass);height:28px;margin:0}
 header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:6px;padding:8px 10px;padding-top:max(8px,env(safe-area-inset-top))}
 .brand{display:flex;align-items:center;gap:10px;margin-right:8px;color:var(--text);text-decoration:none;white-space:nowrap;flex:none}
-.lg{display:inline-flex;background:var(--plate);padding:var(--platepad);border-radius:22%}
-.lg .mk{height:34px;width:25.5px;display:block}
+.lg{--mh:34px;display:inline-flex;background:var(--plate);padding:calc(var(--mh)*var(--platek));border-radius:22%;flex:none}
+.lg .mk{height:var(--mh);width:calc(var(--mh)*.75);display:block}
+.lockup{display:flex;flex-direction:column;justify-content:center;gap:0;min-width:0}
+.lockup .tagline{display:none;font:300 10px/1 var(--brand);letter-spacing:.2em;color:var(--brasttext);margin-top:5px;white-space:nowrap}
+/* wide screens: the full horizontal lockup (mark = 2.1 x wordmark, gap = .45 x wordmark, tagline beneath). Narrow screens drop the tagline, as the brand rules say for wordmarks under 24 px. */
+@media (min-width:720px){
+  header{padding-top:max(6px,env(safe-area-inset-top));padding-bottom:6px}
+  .brand{gap:calc(24px*.45)}.brand .lg{--mh:calc(24px*2.1)}
+  .brand .wm{font-size:24px}
+  .lockup .tagline{display:block}
+}
 .wm{font:600 18px/1 var(--brand);letter-spacing:.01em}
-.prod{font-size:12px;color:var(--dim);margin-left:2px;font-weight:500;letter-spacing:.02em}
-@media (max-width:480px){.prod{display:none}}
 .tag{font:300 12px/1 var(--brand);letter-spacing:.2em;text-transform:none;color:var(--brasttext)}
 nav{display:flex;gap:4px;flex:1;overflow-x:auto}
 nav button{border-radius:999px;padding:6px 14px;min-height:36px;background:none;border-color:transparent;color:var(--dim);white-space:nowrap}
@@ -187,7 +194,7 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
 <circle cx="99" cy="42" r="5" fill="#121417"/>
 </symbol></svg>
 <header>
-  <a class="brand" href="#player" id="brand" aria-label="Avis Labs Player"><span class="lg"><svg class="mk" role="img" aria-label="Avis Labs"><use href="#mark"/></svg></span><span class="wm">Avis Labs</span><span class="prod">Player</span></a>
+  <a class="brand" href="#player" id="brand" aria-label="Avis Labs Player"><span class="lg"><svg class="mk" role="img" aria-label="Avis Labs"><use href="#mark"/></svg></span><span class="lockup"><span class="wm">Avis Labs</span><span class="tagline">Listen Deeper</span></span></a>
   <nav id="tabs">
     <button data-v="player" class="on"><span class="i">🎧</span><span>Player</span></button>
     <button data-v="library"><span class="i">📁</span><span>Library</span></button>
@@ -250,7 +257,7 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
     <div id="sysbody"></div>
     <div id="upd" class="card" style="margin-top:12px"></div>
     <div id="about" class="card" style="margin-top:12px;text-align:center">
-      <span class="lg" style="margin:4px auto 10px"><svg class="mk" style="height:64px;width:48px" role="img" aria-label="Avis Labs"><use href="#mark"/></svg></span>
+      <span class="lg" style="--mh:64px;margin:4px auto 10px"><svg class="mk" role="img" aria-label="Avis Labs"><use href="#mark"/></svg></span>
       <div class="wm" style="font-size:22px">Avis Labs</div>
       <div class="tag" style="margin-top:8px">Listen Deeper</div>
       <div class="nodata" id="aboutver" style="margin-top:10px">Player</div>

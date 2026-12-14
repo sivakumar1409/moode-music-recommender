@@ -281,10 +281,17 @@ def main():
                      'stroke-opacity="0.55"'):
             check(frag in sym, "the logo is the exact Avis Labs damaru: " + frag[:28])
         check(pg.get_attribute("#mark", "viewBox") == "0 -20 120 160", "with the brand's viewBox")
-        check(pg.inner_text(".wm").strip() == "Avis Labs" and pg.evaluate("getComputedStyle(document.querySelector('.wm')).fontWeight") == "600",
-              "the header has the 'Avis Labs' wordmark (weight 600, no tagline)")
-        lg = pg.evaluate("(()=>{const r=document.querySelector('header .mk').getBoundingClientRect();return [r.width,r.height]})()")
-        check(abs(lg[0] / lg[1] - 0.75) < 0.02 and 32 <= lg[1] <= 48, f"the mark keeps its 3:4 shape and a 32-48 px header size: {lg}")
+        check(pg.inner_text(".brand .wm").strip() == "Avis Labs" and pg.evaluate("getComputedStyle(document.querySelector('.brand .wm')).fontWeight") == "600",
+              "the header has the 'Avis Labs' wordmark (Manrope weight 600)")
+        check(pg.is_visible(".brand .tagline") and pg.inner_text(".brand .tagline").strip() == "Listen Deeper", "wide screens show the full lockup with 'Listen Deeper' beneath the wordmark")
+        m = pg.evaluate("(()=>{const q=s=>document.querySelector(s).getBoundingClientRect();const mk=q('header .mk'),wm=q('.brand .wm'),tg=q('.brand .tagline');return {mw:mk.width,mh:mk.height,wmh:parseFloat(getComputedStyle(document.querySelector('.brand .wm')).fontSize),gap:wm.left-mk.right,tgTop:tg.top,wmBottom:wm.bottom}})()")
+        check(abs(m["mw"] / m["mh"] - 0.75) < 0.02, f"the mark keeps its 3:4 shape: {m['mw']:.0f}x{m['mh']:.0f}")
+        check(abs(m["mh"] - 2.1 * m["wmh"]) < 1.5, f"mark height is 2.1 x the wordmark size ({m['mh']:.1f} vs {2.1 * m['wmh']:.1f})")
+        check(m["tgTop"] >= m["wmBottom"] - 1, "the tagline sits beneath the wordmark")
+        pg.set_viewport_size({"width": 390, "height": 844})
+        check(not pg.is_visible(".brand .tagline") and 32 <= pg.evaluate("document.querySelector('header .mk').getBoundingClientRect().height") <= 48,
+              "phones drop the tagline (wordmark under 24 px) and keep the mark between 32 and 48 px")
+        pg.set_viewport_size({"width": 1100, "height": 800})
         check("Avis Labs" in pg.title() and pg.evaluate("document.querySelector('link[rel=icon]').href.startsWith('data:image/svg+xml')"), "tab title and favicon carry the brand")
         check(pg.evaluate("getComputedStyle(document.getElementById('art')).backgroundImage").startswith("url("), "with no cover, the mark is the cover placeholder")
         # both appearances, and the choice sticks
