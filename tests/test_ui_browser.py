@@ -27,6 +27,9 @@ except ImportError:
 import fake_mpd  # noqa: E402
 import player as P  # noqa: E402
 import sysmon  # noqa: E402
+import selfupdate as su  # noqa: E402
+import config  # noqa: E402
+import json  # noqa: E402
 import webui  # noqa: E402
 
 passed = []
@@ -269,6 +272,80 @@ def main():
         pg.click("[data-v=player]")
         # the player goes away and comes back
         pg.screenshot(path=os.path.join(tempfile.gettempdir(), "player_mobile.png"))
+        # software update card
+        vf = Path(tempfile.mkdtemp(prefix="ver-")) / "VERSION"
+        su.VERSION_FILE = vf
+        vf.write_text(json.dumps({"sha": "a" * 40, "ref": "main", "at": time.time() - 86400}))
+        newsha = "b" * 40
+        su.latest = lambda force=False: {"sha": newsha, "message": "Faster page and a System tab", "date": "2026-12-14T00:00:00Z", "ref": "main"}
+        sf = config.DATA / "selfupdate.json"
+        def write_state(phase, msg, ok=None):
+            d = {"phase": phase, "message": msg, "from": "a" * 40, "to": newsha, "started": time.time(), "updated": time.time()}
+            if ok is not None:
+                d["ok"] = ok
+            sf.write_text(json.dumps(d))
+        def good_start(embedder_running=False):
+            def go():
+                write_state("downloading", "Downloading the latest code (main) from GitHub")
+                time.sleep(1.5)
+                write_state("installing", "Installing the new version (this restarts the page; music keeps playing)")
+                time.sleep(1.5)
+                vf.write_text(json.dumps({"sha": newsha, "ref": "main", "at": time.time()}))
+                write_state("done", "Updated to bbbbbbb", True)
+            threading.Thread(target=go, daemon=True).start()
+            return True, "Update started."
+        su.start = good_start
+        su.SYSTEMCTL = "/bin/true"
+        _isdir = os.path.isdir
+        os.path.isdir = lambda x: True if x == "/run/systemd/system" else _isdir(x)
+        pg.set_viewport_size({"width": 1100, "height": 800})
+        pg.click("[data-v=sys]")
+        pg.wait_for_selector("#upd .upd-badge", timeout=6000)
+        txt = pg.inner_text("#upd")
+        check("aaaaaaa" in txt and "bbbbbbb" in txt and "Update available" in txt and "Faster page" in txt,
+              "the update card shows the installed version, the newest one on GitHub and that an update is available")
+        pg.click("#updask")
+        check("Music keeps playing" in pg.inner_text("#upd") and "put back automatically" in pg.inner_text("#upd"), "'Update now' first explains what will happen")
+        pg.click("#updno")
+        check(pg.locator("#updgo").count() == 0 and pg.locator("#updask").count() == 1, "and can be cancelled")
+        pg.click("#updask")
+        pg.click("#updgo")
+        pg.wait_for_function("document.getElementById('upd').innerText.includes('Downloading')", timeout=5000)
+        check("restarts" in pg.inner_text("#upd") or "goes away" in pg.inner_text("#upd"), "progress is shown with a spinner, and what to expect")
+        check(pg.locator("#updgo,#updask").count() == 0, "the buttons are gone while it runs")
+        pg.wait_for_function("document.getElementById('upd').innerText.includes('Installing')", timeout=5000)
+        with pg.expect_navigation(timeout=15000):
+            pass                                           # the page reloads itself when the update reports success
+        pg.wait_for_selector("#upd .upd-badge", timeout=8000)
+        check("Up to date" in pg.inner_text("#upd") and "bbbbbbb" in pg.inner_text("#upd"), "after the update the page reloads and shows the new version, up to date")
+        # a failed update
+        sf.unlink()
+        vf.write_text(json.dumps({"sha": "a" * 40, "ref": "main", "at": time.time()}))
+        def bad_start(embedder_running=False):
+            threading.Timer(0.8, lambda: write_state("failed", "the installer failed: the previous version was restored", False)).start()
+            return True, "Update started."
+        su.start = bad_start
+        pg.click("[data-v=sys]")
+        pg.click("#updask"); pg.click("#updgo")
+        pg.wait_for_function("document.getElementById('upd').innerText.includes('last update failed')", timeout=8000)
+        check("previous version was restored" in pg.inner_text("#upd") and pg.locator("#updask").count() == 1, "a failed update is reported with the reason, and can be retried")
+        # refused (for example the embedder is running)
+        sf.unlink()
+        su.start = lambda embedder_running=False: (False, "The embedder is running. Stop it (or wait until it finishes) and then update.")
+        pg.click("#updask"); pg.click("#updgo")
+        pg.wait_for_function("document.getElementById('upd').innerText.includes('embedder is running')", timeout=5000)
+        check(pg.locator("#updask").count() == 1, "a refusal is shown in words and nothing is left spinning")
+        # installed from another branch than the update branch
+        vf.write_text(json.dumps({"sha": "a" * 40, "ref": "player-ui", "at": time.time()}))
+        os.environ["MUSICREC_UPDATE_REF"] = "main"
+        pg.click("[data-v=player]"); pg.click("[data-v=sys]")
+        pg.wait_for_selector("#upd .warnbox", timeout=5000)
+        check("player-ui" in pg.inner_text("#upd .warnbox") and "replaced" in pg.inner_text("#upd .warnbox"),
+              "a copy installed from another branch is warned that updating replaces it")
+        pg.set_viewport_size({"width": 390, "height": 844})
+        check(pg.evaluate(fits), "the update card fits a phone")
+        pg.set_viewport_size({"width": 1100, "height": 800})
+        os.path.isdir = _isdir
         # control page: running while music plays needs a clear warning and a tick
         cp = b.new_page(viewport={"width": 900, "height": 900})
         cp.goto(url + "status")
@@ -282,6 +359,7 @@ def main():
         check(cp.is_enabled("#go"), "it only enables after 'I understand'")
         cp.uncheck("#force")
         check(not cp.is_visible("#fw") and not cp.is_checked("#ack") and cp.is_enabled("#go"), "unticking clears the warning and the tick")
+        errs[:] = [e for e in errs if "status of 409" not in e]       # the refusal we provoked on purpose
         b.close()
     check(not errs, "no errors in the browser console" + (": " + "; ".join(errs[:3]) if errs else ""))
     print(f"\nall {len(passed)} checks passed")

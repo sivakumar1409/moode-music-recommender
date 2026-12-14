@@ -117,6 +117,11 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
 .proc{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}.proc:last-child{border:0}.proc span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.proc span:last-child{color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums}
 .meter{height:8px;border-radius:4px;background:var(--panel2);overflow:hidden;margin-top:8px}.meter b{display:block;height:100%;background:var(--accent);transition:width .4s}
 .nodata{color:var(--dim);font-size:13px}
+.upd-badge{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;border:1px solid var(--line);margin-left:8px;vertical-align:1px}
+.upd-badge.ok{color:var(--ok);border-color:var(--ok)}.upd-badge.new{color:var(--accent);border-color:var(--accent)}
+.warnbox{padding:9px 11px;border-radius:8px;margin:10px 0;font-size:13px;line-height:1.45;background:color-mix(in srgb,var(--warn) 16%,var(--panel2));border:1px solid var(--warn)}
+.errbox{padding:9px 11px;border-radius:8px;margin:10px 0;font-size:13px;background:color-mix(in srgb,var(--bad) 18%,var(--panel2));border:1px solid var(--bad)}
+.btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .peaks .kv span:last-child{text-align:right;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* ---- touch screens: bigger targets */
 @media (pointer:coarse){button{min-height:44px}.row{min-height:58px}input[type=range]{height:38px}.crumbs button{min-height:36px}}
@@ -212,6 +217,7 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
   <section id="v-rec" class="view"><div id="recload" class="empty"><span class="spin" style="border-color:var(--dim);border-top-color:transparent"></span>Loading the recommender…</div><iframe id="recf" title="Recommender"></iframe></section>
   <section id="v-sys" class="view">
     <div id="sysbody"></div>
+    <div id="upd" class="card" style="margin-top:12px"></div>
   </section>
 </main>
 
@@ -663,6 +669,65 @@ $("chip").onclick=()=>show("sys");
 setInterval(()=>{if(curView==="sys")pollSys(true);else if(Date.now()-SYS.t>8000)pollSys(false)},2000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)pollSys(curView==="sys")});
 
+/* ---------------------------------------------------------------- software update */
+const UPD={d:null,confirm:false,t0:0,waiting:false,timer:0,err:""};
+const sha7=s=>s?String(s).slice(0,7):"";
+const dfmt=v=>{try{const d=new Date(typeof v==="number"?v*1000:v);return isNaN(d)?"":d.toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric"})}catch(e){return""}};
+function renderUpd(){
+  const el=$("upd"),d=UPD.d;
+  if(!d){el.innerHTML='<div class="lbl">Software update</div>'+skel(2);return}
+  const inst=d.installed,lat=d.latest||{},last=d.last;
+  const fresh=last&&(!UPD.waiting||last.started>=UPD.t0-10);
+  const running=UPD.waiting||d.running;
+  let o='<div class="lbl">Software update</div>';
+  const badge=running?"":d.update_available===false?'<span class="upd-badge ok">Up to date</span>':d.update_available?'<span class="upd-badge new">Update available</span>':"";
+  o+=`<div class="kv"><span>Installed</span><span>${inst?esc(sha7(inst.sha))+" · "+esc(inst.ref||"")+(inst.at?" · "+esc(dfmt(inst.at)):""):"not recorded"}${badge}</span></div>`;
+  o+=`<div class="kv"><span>Latest on ${esc(d.ref)}</span><span>${lat.error?esc(lat.error):esc(sha7(lat.sha))+(lat.date?" · "+esc(dfmt(lat.date)):"")}</span></div>`;
+  if(lat.message&&!lat.error)o+=`<div class="nodata" style="margin-top:6px;overflow-wrap:anywhere">“${esc(lat.message)}”</div>`;
+  if(!inst)o+='<div class="nodata" style="margin-top:6px">This copy was installed before the page could record its version, so the update is always offered once.</div>';
+  if(d.other_branch&&!running)o+=`<div class="warnbox">⚠ This copy was installed from <b>${esc(inst.ref)}</b>, but “Update now” installs <b>${esc(d.ref)}</b>. Anything that exists only on ${esc(inst.ref)} (for example parts of this page) will be replaced by what is on ${esc(d.ref)}.</div>`;
+  if(running){
+    const ph=fresh&&last&&last.message?last.message:"Starting the update…";
+    o+=`<div class="warnbox" style="display:flex;gap:10px;align-items:center"><span class="spin" style="margin:0;border-color:var(--text);border-top-color:transparent;flex:none"></span><span>${esc(ph)}<br><span class="nodata">The page goes away for a minute while the program restarts, then comes back by itself. Music keeps playing.</span></span></div>`;
+  }else{
+    if(UPD.err)o+=`<div class="errbox">${esc(UPD.err)}</div>`;
+    else if(fresh&&last&&last.ok===false)o+=`<div class="errbox"><b>The last update failed.</b> ${esc(last.message||"")}</div>`;
+    else if(last&&last.ok===true&&last.to&&inst&&last.to===inst.sha)o+=`<div class="nodata" style="margin-top:6px">Last update: ${esc(last.message||"done")}.</div>`;
+    if(!d.supported)o+='<div class="nodata" style="margin-top:6px">Updating from here works on the Raspberry Pi install (it needs the system service). Elsewhere, run the installer command again.</div>';
+    if(UPD.confirm)o+=`<div class="warnbox">The program is downloaded from GitHub (<b>${esc(d.ref)}</b>) and installed. This page and the recommender restart for about a minute. <b>Music keeps playing</b>, but you can't control it from here meanwhile. If the new version does not start, the old one is put back automatically. Your settings and data are not touched.</div>
+      <div class="btnrow"><button id="updgo" class="primary">Yes, update now</button><button id="updno">Cancel</button></div>`;
+    else o+=`<div class="btnrow"><button id="updcheck">Check for updates</button><button id="updask" class="primary" ${d.supported?"":"disabled"}>Update now</button></div>`;
+  }
+  el.innerHTML=o;
+}
+async function loadUpd(refresh){
+  try{
+    const r=await fetch("/api/selfupdate"+(refresh?"?refresh=1":""));UPD.d=await r.json();
+    if(UPD.waiting){
+      const l=UPD.d.last;
+      if(l&&l.started>=UPD.t0-10&&l.ok===true){UPD.waiting=false;toast("Updated. Reloading…");setTimeout(()=>location.reload(),1200)}
+      else if(l&&l.started>=UPD.t0-10&&l.ok===false){UPD.waiting=false}
+      else if(Date.now()/1000-UPD.t0>900){UPD.waiting=false;UPD.err="The update did not report back. Check the log: data/selfupdate.log"}
+    }
+  }catch(e){if(!UPD.waiting&&!UPD.d){$("upd").innerHTML='<div class="lbl">Software update</div><div class="nodata">Could not reach the page server.</div>'}return}   // while restarting, a failed poll is expected
+  if(curView==="sys")renderUpd();
+}
+$("upd").addEventListener("click",async e=>{
+  const id=e.target.id;
+  if(id==="updcheck"){UPD.err="";e.target.disabled=true;e.target.textContent="Checking…";await loadUpd(true)}
+  else if(id==="updask"){UPD.confirm=true;UPD.err="";renderUpd()}
+  else if(id==="updno"){UPD.confirm=false;renderUpd()}
+  else if(id==="updgo"){
+    UPD.confirm=false;UPD.err="";UPD.t0=Date.now()/1000;UPD.waiting=true;renderUpd();
+    try{
+      const r=await fetch("/api/selfupdate/start",{method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"musicrec-ui"},body:"{}"});
+      const j=await r.json();
+      if(!r.ok||!j.ok){UPD.waiting=false;UPD.err=j.message||("Error "+r.status);renderUpd()}
+    }catch(err){UPD.waiting=false;UPD.err="Could not reach the page server.";renderUpd()}
+  }
+});
+setInterval(()=>{if(curView==="sys"&&(UPD.waiting||(UPD.d&&UPD.d.running)))loadUpd(false)},1500);
+
 /* ---------------------------------------------------------------- tabs */
 let curView="player";const loaded={};
 function show(v){
@@ -674,7 +739,7 @@ function show(v){
   if(v==="rec"){if(!f.getAttribute("src")){$("recload").style.display="block";f.src="/status"}}else if(f.getAttribute("src")){$("recload").style.display="none";f.removeAttribute("src");f.contentWindow&&f.contentWindow.location.replace("about:blank")}
   if(v==="library"&&!loaded.lib){loaded.lib=1;browse("")}
   if(v==="playlists"&&!loaded.pl){loaded.pl=1;loadPlaylists(null)}
-  if(v==="sys"){renderSys(SYS.d&&SYS.d.hist?SYS.d:null);pollSys(true)}
+  if(v==="sys"){renderSys(SYS.d&&SYS.d.hist?SYS.d:null);pollSys(true);renderUpd();loadUpd(false)}
   history.replaceState(null,"","#"+v);
   window.scrollTo(0,0);
 }

@@ -17,6 +17,8 @@
 #   --user NAME          Linux user the services run as (default: the user who ran sudo)
 #   --yes                never ask questions, use defaults
 #   --enable-timer       switch the 2-hourly scan/embed timer on even if lots of songs still need embedding
+#   --update-ref NAME    branch or tag the web page's "Update now" button installs from (default main)
+#   --quick              an update of the code only: no apt, no model download, no scan, no self-check (used by the updater)
 #   --skip-apt  --skip-model  --no-systemd    (for testing)
 set -euo pipefail
 
@@ -34,14 +36,14 @@ die()  { printf '\n\033[31mERROR: %s\033[0m\n(full log: %s)\n' "$*" "$LOG"; exit
 
 # ---------------------------------------------------------------- settings: existing file < flags < questions
 MUSICREC_AUTO_DRIVES="1"; MUSICREC_MODEL="clap"; MUSICREC_LIBRARY=""; MUSICREC_PORT="8780"; MUSICREC_HOST="0.0.0.0"
-MPD_HOST=""; MPD_PORT="6600"; MPD_PASSWORD=""; MPD_PREFIX=""; MUSICREC_QUEUE_AHEAD="2"
+MPD_HOST=""; MPD_PORT="6600"; MPD_PASSWORD=""; MPD_PREFIX=""; MUSICREC_QUEUE_AHEAD="2"; MUSICREC_UPDATE_REF=""
 if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
 # settings of an older install (separate server on 8765, local only) -> the all-in-one program's defaults
 [ "$MUSICREC_PORT" != "8765" ] || MUSICREC_PORT="8780"
 [ "$MUSICREC_HOST" != "127.0.0.1" ] || MUSICREC_HOST="0.0.0.0"
 REQS="$PROJECT/requirements-pi.txt"
 DATA_DIR=""; RESTORE_ZIP=""
-YES=0; SKIP_APT=0; SKIP_MODEL=0; NO_SYSTEMD=0; ENABLE_TIMER=0; RUN_USER=""; PREFIX_GIVEN=0
+QUICK=0; YES=0; SKIP_APT=0; SKIP_MODEL=0; NO_SYSTEMD=0; ENABLE_TIMER=0; RUN_USER=""; PREFIX_GIVEN=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --library) MUSICREC_LIBRARY="$2"; shift 2 ;;
@@ -51,6 +53,8 @@ while [ $# -gt 0 ]; do
     --mpd-prefix) MPD_PREFIX="$2"; PREFIX_GIVEN=1; shift 2 ;;
     --user) RUN_USER="$2"; shift 2 ;;
     --yes) YES=1; shift ;;
+    --quick) QUICK=1; shift ;;
+    --update-ref) MUSICREC_UPDATE_REF="$2"; shift 2 ;;
     --enable-timer) ENABLE_TIMER=1; shift ;;
     --requirements) REQS="$2"; shift 2 ;;
     --skip-apt) SKIP_APT=1; shift ;;
@@ -89,7 +93,8 @@ case "$ARCH" in
   *) warn "unusual CPU type '$ARCH' (expected aarch64 on a Pi); continuing" ;;
 esac
 FREE_MB=$(df -Pm "$PROJECT" | awk 'NR==2{print $4}')
-[ "$FREE_MB" -ge 3000 ] || die "only ${FREE_MB} MB free here; about 3 GB are needed (PyTorch + the model)"
+NEED_MB=3000; [ "$QUICK" = 0 ] || NEED_MB=300
+[ "$FREE_MB" -ge "$NEED_MB" ] || die "only ${FREE_MB} MB free here; about ${NEED_MB} MB are needed"
 MEM_MB=$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)
 echo "user: $RUN_USER | cpu: $ARCH | memory: ${MEM_MB} MB | free disk: ${FREE_MB} MB | folder: $PROJECT"
 [ "$MEM_MB" -ge 1500 ] || warn "less than 2 GB of memory: embedding new songs may fail here. Serving works fine."
@@ -115,7 +120,7 @@ echo "music folder: $MUSICREC_LIBRARY | moOde: ${MPD_HOST:-(not set)}"
 
 # ---------------------------------------------------------------- 3. system packages
 say "3/8  System packages (ffmpeg, python venv)"
-if [ "$SKIP_APT" = 1 ]; then echo "skipped"; else
+if [ "$SKIP_APT" = 1 ] || [ "$QUICK" = 1 ]; then echo "skipped"; else
   apt-get update -y
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     python3 python3-venv python3-pip ffmpeg libgomp1 ca-certificates
@@ -134,9 +139,9 @@ fi
 PIPTMP="$PROJECT/.piptmp"; mkdir -p "$PIPTMP"; chown "$RUN_USER" "$PIPTMP" 2>/dev/null || true
 trap 'rm -rf "$PIPTMP"' EXIT
 pipx() { as_user env TMPDIR="$PIPTMP" "$VENV/bin/pip" "$@"; }
-pipx install --no-cache-dir --upgrade pip wheel
+[ "$QUICK" = 1 ] || pipx install --no-cache-dir --upgrade pip wheel
 # The default PyTorch for ARM pulls several GB of NVIDIA CUDA packages that a Pi cannot use. Take the small CPU-only build first.
-if [ "$REQS" = "$PROJECT/requirements-pi.txt" ]; then
+if [ "$REQS" = "$PROJECT/requirements-pi.txt" ] && [ "$QUICK" = 0 ]; then
   pipx install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
 fi
 pipx install --no-cache-dir -r "$REQS"
@@ -145,7 +150,7 @@ rm -rf "$PIPTMP"
 # ---------------------------------------------------------------- 5. the model
 say "5/8  AI model ($MUSICREC_MODEL): downloading once, then it is used offline"
 HF_DIR="$PROJECT/hf_cache"
-if [ "$SKIP_MODEL" = 1 ]; then echo "skipped"; else
+if [ "$SKIP_MODEL" = 1 ] || [ "$QUICK" = 1 ]; then echo "skipped"; else
   as_user env HF_HOME="$HF_DIR" HF_HUB_OFFLINE=0 MUSICREC_ENV=/nonexistent "$VENV/bin/python" - <<PY
 import sys
 sys.path.insert(0, "$PROJECT")
@@ -198,9 +203,10 @@ MPD_PREFIX="$MPD_PREFIX"
 MUSICREC_QUEUE_AHEAD="$MUSICREC_QUEUE_AHEAD"
 MUSICREC_AUTO_DRIVES="$MUSICREC_AUTO_DRIVES"
 EOF
+[ -z "$MUSICREC_UPDATE_REF" ] || echo "MUSICREC_UPDATE_REF=\"$MUSICREC_UPDATE_REF\"" >> "$ENV_FILE"
 chown "$RUN_USER" "$ENV_FILE" 2>/dev/null || true
 umask 022
-chmod +x "$PROJECT/install.sh" "$PROJECT/uninstall.sh" "$PROJECT/bin/musicrec" 2>/dev/null || true
+chmod +x "$PROJECT/install.sh" "$PROJECT/uninstall.sh" "$PROJECT/bin/musicrec" "$PROJECT/deploy/selfupdate.sh" 2>/dev/null || true
 
 # ---------------------------------------------------------------- 7. services
 say "7/8  Services"
@@ -216,16 +222,16 @@ if [ "$NO_SYSTEMD" = 1 ]; then echo "skipped (--no-systemd)"; else
     fi
   done
   rm -f /etc/sudoers.d/musicrec-ui
-  for unit in musicrec musicrec-update; do
+  for unit in musicrec musicrec-update musicrec-selfupdate; do
     sed -e "s|@USER@|$RUN_USER|g" -e "s|@PROJECT@|$PROJECT|g" "deploy/$unit.service" > "$SYSTEMD_DIR/$unit.service"
   done
   cp deploy/musicrec-update.timer "$SYSTEMD_DIR/musicrec-update.timer"
   ln -sf "$PROJECT/bin/musicrec" /usr/local/bin/musicrec
-  # let the control page start/stop the embedder service (exactly these four commands, nothing else)
+  # let the page start/stop the embedder service and start the self-update (exactly these three commands, nothing else)
   SYSTEMCTL="$(readlink -f "$(command -v systemctl)")"
   SUDOERS_TMP="$(mktemp)"
   cat > "$SUDOERS_TMP" <<SUDO
-$RUN_USER ALL=(root) NOPASSWD: $SYSTEMCTL start --no-block musicrec-update.service, $SYSTEMCTL stop musicrec-update.service
+$RUN_USER ALL=(root) NOPASSWD: $SYSTEMCTL start --no-block musicrec-update.service, $SYSTEMCTL stop musicrec-update.service, $SYSTEMCTL start --no-block musicrec-selfupdate.service
 SUDO
   if command -v visudo >/dev/null && visudo -cf "$SUDOERS_TMP" >/dev/null; then
     install -m 440 -o root -g root "$SUDOERS_TMP" /etc/sudoers.d/musicrec
@@ -237,6 +243,9 @@ SUDO
   [ -n "$MPD_HOST" ] || echo "no moOde address given: the helper is off (recommender and control page still run). Later: set MPD_HOST in musicrec.env, then: sudo systemctl restart musicrec"
 
   # the 2-hourly timer: only switch it on by itself when little is waiting; a first full run on a Pi takes days
+  if [ "$QUICK" = 1 ]; then
+    echo "quick update: the 2-hourly timer is left as it was"
+  else
   echo "scanning the music folder to see what still needs embedding ..."
   WAITING="$(as_user "$VENV/bin/python" update.py --dry-run 2>&1 | tee /dev/stderr | grep -oE '[0-9]+ songs need' | grep -oE '^[0-9]+' || true)"
   WAITING="${WAITING:-0}"
@@ -248,9 +257,11 @@ SUDO
     echo "   Fastest: copy data/ from the Mac (see deploy/README.md), then: sudo systemctl enable --now musicrec-update.timer"
     echo "   Or accept the long run:  sudo systemctl enable --now musicrec-update.timer"
   fi
+  fi
 fi
 
 # ---------------------------------------------------------------- 8. final check
+if [ "$QUICK" = 1 ]; then say "Done (quick update)"; exit 0; fi
 say "8/8  Checking the installation (loads the model and embeds one song: a minute or two on a Pi)"
 as_user "$VENV/bin/python" check_install.py || warn "some checks failed: see the FAIL lines above"
 

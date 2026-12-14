@@ -45,6 +45,7 @@ import drives
 import eventlog
 import logsetup
 import player as player_mod
+import selfupdate
 import store
 
 ROOT = config.ROOT
@@ -593,6 +594,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._stream()
         if url.path.startswith("/api/player/"):
             return self._player("GET")
+        if url.path == "/api/selfupdate":                       # what is installed, what is new on GitHub, update progress
+            q = urllib.parse.parse_qs(url.query)
+            return self._send(200, selfupdate.status(refresh=q.get("refresh", ["0"])[0] == "1"))
         if url.path == "/api/system":                           # CPU, memory, temperature (sysmon.py)
             sm = HOOKS.get("sysmon")
             if sm is None:
@@ -620,6 +624,9 @@ class Handler(BaseHTTPRequestHandler):
             body = {}
         if self.path.startswith("/api/player/"):
             return self._player("POST", body if isinstance(body, dict) else {})
+        if self.path == "/api/selfupdate/start":
+            ok, msg = selfupdate.start(embedder_running())
+            return self._send(200 if ok else 409, {"ok": ok, "message": msg})
         if self.path == "/api/embed/start":
             ok, msg = start_embedding(bool(body.get("force")), bool(body.get("ack")))
         elif self.path == "/api/embed/stop":

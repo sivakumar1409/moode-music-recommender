@@ -1,0 +1,15 @@
+[Unit]
+Description=Music recommender: update the program from GitHub and install it
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# root, because the install writes the service files and restarts the app; it only ever runs this one script
+User=root
+WorkingDirectory=@PROJECT@
+EnvironmentFile=-@PROJECT@/musicrec.env
+ExecStart=/bin/bash @PROJECT@/deploy/selfupdate.sh @USER@ @PROJECT@
+TimeoutStartSec=1h
+Nice=10
+IOSchedulingClass=idle

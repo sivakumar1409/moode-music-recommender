@@ -238,3 +238,25 @@ Copy `~/nas-embed-data/embeddings.sqlite` to the Pi, then on the Pi: `musicrec m
 If the same songs have different folder paths on the two machines (for example the laptop's own library and the Pi's NAS), match them by album folder, file name and length instead. Copy the laptop's `embeddings.sqlite` **and** `library.sqlite` to the Pi, then:
 
     musicrec merge ~/laptop-embeddings.sqlite --library ~/laptop-library.sqlite --model clap
+
+
+## Updating from the page ("Update now")
+
+The **System** tab has a *Software update* card: it shows the installed version and the newest one on GitHub, and **Update now**
+downloads the code from the `main` branch and installs it. What happens, in order:
+
+1. Downloads the archive and checks it (a bad or incomplete download changes nothing).
+2. Saves the current code to `data/previous-code.tgz`.
+3. Unpacks the new code over the old. `data/`, `.venv`, `hf_cache` and `musicrec.env` are never touched.
+4. Runs `install.sh --quick`: Python packages, service files, restart. No apt, no model download, no library scan.
+5. Waits for the app to answer again. If it doesn't, or the install fails, the previous code is put back and the page says so.
+
+Music keeps playing during an update (MPD is separate), but the page is gone for about a minute. It is refused while the
+embedder runs. Progress: `data/selfupdate.json`; log: `data/selfupdate.log`.
+
+- It installs the branch in `MUSICREC_UPDATE_REF` in `musicrec.env` (default `main`; the installer's `--update-ref NAME` sets it).
+  If this copy was installed from another branch, the card warns that updating replaces it.
+- It needs the service files from the installer: run the installer command once more after the first install of this feature
+  (the button then works). The sudo rule allows exactly one more command: starting `musicrec-selfupdate.service`.
+- Anyone on your network who can open the page can start an update (as with the embedder buttons). The only source is the
+  GitHub repository above, over HTTPS.
