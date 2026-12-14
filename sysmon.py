@@ -57,6 +57,7 @@ class Sampler:
         self._prev_cpu = None
         self._prev_proc, self._prev_proc_t = {}, 0.0
         self._procs = []
+        self._peak = None                                    # biggest CPU and memory program of the latest look
         self._tick = 0
         self._throttled, self._throttled_t = None, 0.0
         self._stop = threading.Event()
@@ -193,6 +194,12 @@ class Sampler:
                 result.append({"pid": int(pid), "name": _label(comm, cmd), "cpu": round(cpu, 1),
                                "mem_mb": round(rss * self.page / 1048576, 1)})
             self._procs = result
+            top = out[0] if out else None
+            big = max(cur.items(), key=lambda kv: kv[1][1], default=None)
+            def named(pid, comm):
+                return _label(comm, _read(f"{self.proc}/{pid}/cmdline") or "")
+            self._peak = {"cpu": (named(top[1], top[2]), top[0]) if top else None,
+                          "mem": (named(big[0], big[1][2]), big[1][1] * self.page / 1048576) if big else None}
         self._prev_proc, self._prev_proc_t = {p: (v[0], v[1]) for p, v in cur.items()}, now
         return self._procs
 
@@ -201,8 +208,11 @@ class Sampler:
         now = now or time.time()
         cpu, mem, temp = self._cpu(), self._mem(), self._temp()
         self._tick += 1
+        peak = None
         if self._tick % 3 == 1:                               # the program list: every third sample (6 s)
+            self._peak = None
             self._procs_top(time.monotonic())
+            peak = self._peak
         load = None
         try:
             load = [round(x, 2) for x in os.getloadavg()]
@@ -226,20 +236,24 @@ class Sampler:
             self.latest = snap
             if cpu is not None:
                 self.hist.append((cpu["total"], mem["pct"] if mem else None, temp))
-                self._bucket(now, cpu["total"], mem["pct"] if mem else None, temp)
+                self._bucket(now, cpu["total"], mem["pct"] if mem else None, temp, peak)
         return snap
 
-    def _bucket(self, now, cpu, mem, temp):
-        """Keep the highest reading of every minute, so 'the last hour' costs 60 numbers, not 1800."""
+    def _bucket(self, now, cpu, mem, temp, peak=None):
+        """Keep the highest reading of every minute, so 'the last hour' costs 60 numbers, not 1800.
+        'peak' is the biggest CPU and memory program seen in that look: (name, value) each, or None."""
         if self.started is None:
             self.started = now
         minute = int(now // 60)
         mx = lambda a, b: b if a is None else a if b is None else max(a, b)
+        best = lambda a, b: b if a is None else a if b is None else (b if b[1] > a[1] else a)
+        pc, pm = (peak or {}).get("cpu"), (peak or {}).get("mem")
         if self.buckets and self.buckets[-1][0] == minute:
             b = self.buckets[-1]
             b[1], b[2], b[3] = mx(b[1], cpu), mx(b[2], mem), mx(b[3], temp)
+            b[4], b[5] = best(b[4], pc), best(b[5], pm)
         else:
-            self.buckets.append([minute, cpu, mem, temp])
+            self.buckets.append([minute, cpu, mem, temp, pc, pm])
         while self.buckets and self.buckets[0][0] < minute - HOUR // 60 + 1:
             self.buckets.popleft()
 
@@ -248,7 +262,11 @@ class Sampler:
             return None
         vals = lambda i: [b[i] for b in self.buckets if b[i] is not None]
         m = lambda i: max(vals(i)) if vals(i) else None
+        top = lambda i: max(vals(i), key=lambda x: x[1]) if vals(i) else None
+        tc, tm = top(4), top(5)
         return {"cpu": m(1), "mem": m(2), "temp": m(3),
+                "top_cpu": {"name": tc[0], "cpu": round(tc[1], 1)} if tc else None,
+                "top_mem": {"name": tm[0], "mb": round(tm[1], 1)} if tm else None,
                 "span_s": int(min(HOUR, self.buckets[-1][0] * 60 + 60 - self.started))}      # how much of the hour we have seen
 
     def snapshot(self, history=True):

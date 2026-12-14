@@ -117,6 +117,7 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
 .proc{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}.proc:last-child{border:0}.proc span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.proc span:last-child{color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums}
 .meter{height:8px;border-radius:4px;background:var(--panel2);overflow:hidden;margin-top:8px}.meter b{display:block;height:100%;background:var(--accent);transition:width .4s}
 .nodata{color:var(--dim);font-size:13px}
+.peaks .kv span:last-child{text-align:right;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* ---- touch screens: bigger targets */
 @media (pointer:coarse){button{min-height:44px}.row{min-height:58px}input[type=range]{height:38px}.crumbs button{min-height:36px}}
 /* ---- phones held upright: tabs at the bottom (thumb reach), now-playing sized to fit the first screen */
@@ -646,7 +647,7 @@ function renderSys(d){
     ${d.disk?`<div class="kv"><span>Disk free</span><span>${d.disk.free_gb} of ${d.disk.total_gb} GB</span></div>`:""}
     <div class="kv"><span>Running for</span><span>${upfmt(d.uptime_s)}</span></div>
     ${d.disk?`<div class="meter" title="disk used"><b style="width:${d.disk.pct}%;${d.disk.pct>90?"background:var(--bad)":""}"></b></div>`:""}</div>`;
-  o+=`<div class="card wide"><div class="lbl">What is running</div>${d.procs&&d.procs.length?d.procs.map(p=>`<div class="proc"><span>${esc(p.name)}</span><span>${Math.round(p.cpu)}% CPU · ${Math.round(p.mem_mb)} MB</span></div>`).join(""):'<div class="nodata">Nothing busy right now.</div>'}</div>`;
+  o+=`<div class="card wide"><div class="lbl">What is running</div>${d.max_1h&&(d.max_1h.top_cpu||d.max_1h.top_mem)?`<div class="peaks">${d.max_1h.top_cpu?`<div class="kv"><span>Most CPU, last hour</span><span>${esc(d.max_1h.top_cpu.name)} · ${Math.round(d.max_1h.top_cpu.cpu)}%</span></div>`:""}${d.max_1h.top_mem?`<div class="kv"><span>Most memory, last hour</span><span>${esc(d.max_1h.top_mem.name)} · ${Math.round(d.max_1h.top_mem.mb)} MB</span></div>`:""}<div class="nodata" style="margin:4px 0 8px">100% CPU = one full core. Peaks are sampled every few seconds.</div></div>`:""}${d.procs&&d.procs.length?d.procs.map(p=>`<div class="proc"><span>${esc(p.name)}</span><span>${Math.round(p.cpu)}% CPU · ${Math.round(p.mem_mb)} MB</span></div>`).join(""):'<div class="nodata">Nothing busy right now.</div>'}</div>`;
   el.innerHTML=o+"</div>";
 }
 async function pollSys(full){

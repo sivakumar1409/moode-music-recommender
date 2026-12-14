@@ -254,6 +254,8 @@ def main():
         check(pg.evaluate("location.hash") == "#sys" and "CPU" in pg.inner_text("#sysbody") and "Memory" in pg.inner_text("#sysbody"),
               "the chip opens the System tab with CPU and memory")
         check(pg.locator("#sysbody svg.spark").count() >= 1, "graphs are drawn")
+        pg.wait_for_function("document.getElementById('sysbody').innerText.includes('Most memory, last hour')", timeout=15000)
+        check("MB" in pg.inner_text("#sysbody .peaks"), "the 'What is running' tile names the program that used the most memory in the last hour")
         check(pg.inner_text("#sysbody").count("Highest, last hour") >= 2, "CPU and memory tiles show the highest reading of the last hour")
         a = pg.inner_text("#sysbody .cores")
         check("Core 1" in a and "Running for" in pg.inner_text("#sysbody"), "per-core bars and details are shown")

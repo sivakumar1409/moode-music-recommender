@@ -74,6 +74,15 @@ m = h._max_hour(); check(m["cpu"] == 90.0 and m["mem"] == 80.0, "a peak from 30 
 h._bucket(base + 3700, 10.0, 20.0, None)
 m = h._max_hour(); check(m["cpu"] == 40.0 and m["mem"] == 50.0 and m["temp"] == 55.0, f"a peak older than an hour drops out: {m}")
 check(len(h.buckets) <= 61, "only about 60 numbers are kept")
+tp = s.snapshot(False)["max_1h"]
+check(tp["top_cpu"]["name"] == "Embedding songs (embed.py)" and tp["top_cpu"]["cpu"] > 100, f"the busiest program of the hour is named: {tp['top_cpu']}")
+check(tp["top_mem"]["name"] == "Embedding songs (embed.py)" and tp["top_mem"]["mb"] == 100.0, f"and the one using most memory: {tp['top_mem']}")
+h2 = sysmon.Sampler(proc=str(proc), sys_root=str(sy), data_dir=str(tmp), vcgencmd=None)
+h2._bucket(base, 10, 10, None, {"cpu": ("old job", 300.0), "mem": ("old hog", 900.0)})
+h2._bucket(base + 600, 10, 10, None, {"cpu": ("recent", 50.0), "mem": ("small", 20.0)})
+m2 = h2._max_hour(); check(m2["top_cpu"]["name"] == "old job" and m2["top_mem"]["name"] == "old hog", "the peak within the hour wins, even from 10 minutes ago")
+h2._bucket(base + 3700, 10, 10, None, {"cpu": ("recent", 50.0), "mem": ("small", 20.0)})
+m2 = h2._max_hour(); check(m2["top_cpu"]["name"] == "recent" and m2["top_mem"]["mb"] == 20.0, "and it drops out after an hour")
 # no sensor: falls back to vcgencmd; nothing at all: None, never an error
 (sy / "class/thermal/thermal_zone0/temp").unlink()
 check(s.sample()["temp_c"] == 61.0, "no sensor file: the Pi firmware tool is used")
