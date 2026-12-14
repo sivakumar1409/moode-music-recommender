@@ -267,6 +267,19 @@ def main():
         pg.click("[data-v=player]")
         # the player goes away and comes back
         pg.screenshot(path=os.path.join(tempfile.gettempdir(), "player_mobile.png"))
+        # control page: running while music plays needs a clear warning and a tick
+        cp = b.new_page(viewport={"width": 900, "height": 900})
+        cp.goto(url + "status")
+        cp.wait_for_selector("#go")
+        check(not cp.is_visible("#fw") and cp.is_enabled("#go"), "normally Start embedding is plain, with no warning")
+        cp.check("#force")
+        check(cp.is_visible("#fw") and "break up" in cp.inner_text("#fw") and "network" in cp.inner_text("#fw"),
+              "ticking 'run even while music is playing' shows the strong warning with the consequences")
+        check(cp.is_disabled("#go") and "music may break up" in cp.inner_text("#go"), "Start is disabled and says what it will do")
+        cp.check("#ack")
+        check(cp.is_enabled("#go"), "it only enables after 'I understand'")
+        cp.uncheck("#force")
+        check(not cp.is_visible("#fw") and not cp.is_checked("#ack") and cp.is_enabled("#go"), "unticking clears the warning and the tick")
         b.close()
     check(not errs, "no errors in the browser console" + (": " + "; ".join(errs[:3]) if errs else ""))
     print(f"\nall {len(passed)} checks passed")
