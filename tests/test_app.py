@@ -72,9 +72,9 @@ def main():
     code, body = call("/next", {"context": start[:2], "k": 2})
     check(code == 200 and len(json.loads(body)["tracks"]) == 2, "/next answers on the same port")
     code, body = call("/status")
-    check(code == 200 and b"Avis Labs" in body and b"Recommender" in body, "the control page is served on the same port")
+    check(code == 200 and b"Listen Deeper" in body and b"Recommender" in body, "the control page is served on the same port")
     code, body = call("/")
-    check(code == 200 and b"Deeper for moOde" in body, "and the player page is the home page")
+    check(code == 200 and b"Listen Deeper Player for moOde" in body, "and the player page is the home page")
     code, _ = call("/api/embed/start", {})
     check(code == 403, "the page's start/stop calls refuse requests that do not come from the page")
 

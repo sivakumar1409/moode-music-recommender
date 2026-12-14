@@ -9,8 +9,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Deeper for moOde">
-<title>Deeper for moOde · Avis Labs</title>
+<meta name="apple-mobile-web-app-title" content="Listen Deeper">
+<title>Listen Deeper Player for moOde</title>
 <script>try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
 <style>
 :root{--bg:#F4F1EA;--panel:#FBF9F5;--panel2:#ECE7DC;--line:#D9D2C3;--text:#121417;--dim:#5F5849;--accent:#23706E;--onaccent:#FFFFFF;--brass:#B8864B;--brasttext:#7A5529;--ok:#23706E;--bad:#A8322A;--warn:#7A5529;--plate:transparent;--platek:0;--toastbg:#121417;--toastfg:#F4F1EA;--scrim:#0006;--r:14px;color-scheme:light;
@@ -29,31 +29,24 @@ button.ghost{background:none;border-color:transparent}
 button:disabled{opacity:.45;cursor:default}
 input[type=text],input[type=search]{font:inherit;font-size:16px;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%;min-height:42px}
 input[type=range]{width:100%;accent-color:var(--brass);height:28px;margin:0}
-header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:6px;padding:8px 10px;padding-top:max(8px,env(safe-area-inset-top))}
-.brand{display:flex;align-items:center;gap:10px;margin-right:8px;color:var(--text);text-decoration:none;white-space:nowrap;flex:none}
-.lg{--mh:34px;display:inline-flex;background:var(--plate);padding:calc(var(--mh)*var(--platek));border-radius:22%;flex:none}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+/* the app's identity lives in its own band (a different surface, no tab styling), the pages are a separate tab row beneath it */
+.hbar{display:flex;align-items:center;gap:10px;padding:8px 12px;padding-top:max(8px,env(safe-area-inset-top));background:var(--panel);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:calc(var(--wm)*.5);--wm:20px;color:var(--text);text-decoration:none;white-space:nowrap;min-width:0}
+.lg{--mh:44px;display:inline-flex;background:var(--plate);padding:calc(var(--mh)*var(--platek));border-radius:22%;flex:none}
 .lg .mk{height:var(--mh);width:calc(var(--mh)*.75);display:block}
-.prod{display:none;font:500 13px/1.1 var(--brand);color:var(--dim);white-space:nowrap;flex:none;padding-left:14px;border-left:1px solid var(--line);margin-right:4px}
-.prod b{font-weight:700;color:var(--text)}
-.lockup{display:flex;flex-direction:column;justify-content:center;gap:0;min-width:0}
-.lockup .tagline{display:none;font:300 10px/1 var(--brand);letter-spacing:.2em;color:var(--brasttext);margin-top:5px;white-space:nowrap}
-/* wide screens: the full horizontal lockup (mark = 2.1 x wordmark, gap = .45 x wordmark, tagline beneath). Narrow screens drop the tagline, as the brand rules say for wordmarks under 24 px. */
-@media (min-width:720px){
-  header{padding-top:max(6px,env(safe-area-inset-top));padding-bottom:6px}
-  .brand{gap:calc(24px*.45)}.brand .lg{--mh:calc(24px*2.1)}
-  .brand .wm{font-size:24px}
-  .lockup .tagline{display:block}
-  .prod{display:block}
-}
-.wm{font:600 18px/1 var(--brand);letter-spacing:.01em}
-.tag{font:300 12px/1 var(--brand);letter-spacing:.2em;text-transform:none;color:var(--brasttext)}
-nav{display:flex;gap:4px;flex:1;overflow-x:auto}
-nav button{border-radius:999px;padding:6px 14px;min-height:36px;background:none;border-color:transparent;color:var(--dim);white-space:nowrap}
-nav button.on{background:var(--panel2);color:var(--brasttext);border-color:var(--line);font-weight:600}
+.lockup{display:flex;flex-direction:column;justify-content:center;min-width:0}
+.wm{font:600 var(--wm,18px)/1 var(--brand);letter-spacing:.01em}
+.desc{font:500 12px/1.2 var(--sans);color:var(--dim);margin-top:5px;letter-spacing:.01em;overflow:hidden;text-overflow:ellipsis}
+.by{font:300 13px/1 var(--brand);letter-spacing:.08em;color:var(--brasttext)}
+nav{display:flex;gap:2px;overflow-x:auto;padding:0 8px}
+nav button{border-radius:0;border:0;border-bottom:3px solid transparent;padding:8px 14px 6px;min-height:42px;background:none;color:var(--dim);white-space:nowrap}
+nav button.on{color:var(--text);border-bottom-color:var(--brass);font-weight:600;background:none}
 #dot{width:10px;height:10px;border-radius:50%;background:var(--bad);flex:none}
+#chip{margin-left:auto}
 #dot.ok{background:var(--ok)}
 #banner{display:none;background:var(--brass);color:#121417;padding:8px 12px;text-align:center;font-weight:600}
-@media (max-width:480px){nav button{padding:6px 9px;font-size:14px}}
+@media (max-width:480px){nav button{padding:6px 9px;font-size:14px}.brand{--wm:18px}.lg{--mh:36px}.desc{font-size:11px;margin-top:4px}}
 nav .i{display:none}
 main{max-width:1100px;margin:0 auto;padding:12px 12px 120px}
 .view{display:none}.view.on{display:block}
@@ -141,6 +134,7 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
 .proc{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}.proc:last-child{border:0}.proc span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.proc span:last-child{font-family:var(--mono);font-size:13px;color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums}
 .meter{height:8px;border-radius:4px;background:var(--panel2);overflow:hidden;margin-top:8px}.meter b{display:block;height:100%;background:var(--accent);transition:width .4s}
 .nodata{color:var(--dim);font-size:13px}
+#foot{margin:28px 0 4px;text-align:center;color:var(--dim);font-size:12px}
 .upd-badge{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;border:1px solid var(--line);margin-left:8px;vertical-align:1px}
 .upd-badge.ok{color:var(--ok);border-color:var(--ok)}.upd-badge.new{color:var(--accent);border-color:var(--accent)}
 .warnbox{padding:9px 11px;border-radius:8px;margin:10px 0;font-size:13px;line-height:1.45;background:color-mix(in srgb,var(--warn) 16%,var(--panel2));border:1px solid var(--warn)}
@@ -152,11 +146,12 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
 /* ---- phones held upright: tabs at the bottom (thumb reach), now-playing sized to fit the first screen */
 @media (max-width:700px) and (orientation:portrait){
   :root{--navh:calc(60px + env(safe-area-inset-bottom))}
-  .brand{margin-right:auto}
   nav{position:fixed;left:0;right:0;bottom:0;z-index:7;background:var(--panel);border-top:1px solid var(--line);padding:4px 6px env(safe-area-inset-bottom);justify-content:space-around;gap:0;overflow:visible;flex:none}
   nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:1px;border-radius:10px;padding:4px 2px;min-height:52px;font-size:11px}
   nav button .i{display:block;font-size:20px;line-height:1.15}
   nav button.on{background:none;border-color:transparent;color:var(--brasttext);font-weight:600}
+  nav{padding:4px 6px env(safe-area-inset-bottom)}
+  nav button{border-bottom-width:0;padding:4px 2px}
   nav button.on .i{filter:none}
   main{padding:10px 10px calc(var(--navh) + 84px)}
   #mini{bottom:var(--navh);padding-bottom:8px}
@@ -169,7 +164,7 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
 }
 /* ---- phones held sideways: little height, so the cover shrinks and the queue sits beside */
 @media (orientation:landscape) and (max-height:520px){
-  header{padding-top:max(4px,env(safe-area-inset-top));padding-bottom:4px}
+  .hbar{padding-top:max(4px,env(safe-area-inset-top));padding-bottom:4px}.lg{--mh:32px}.desc{display:none}
   #art{width:min(32vh,190px);margin-bottom:6px}
   .transport{margin:2px 0}.transport button{width:44px;height:44px}.transport #bplay{width:54px;height:54px}
   main{padding-bottom:90px}
@@ -197,8 +192,11 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
 <circle cx="99" cy="42" r="5" fill="#121417"/>
 </symbol></svg>
 <header>
-  <a class="brand" href="#player" id="brand" aria-label="Avis Labs: Deeper for moOde"><span class="lg"><svg class="mk" role="img" aria-label="Avis Labs"><use href="#mark"/></svg></span><span class="lockup"><span class="wm">Avis Labs</span><span class="tagline">Listen Deeper</span></span></a>
-  <span class="prod" title="An Avis Labs companion for the moOde audio player"><b>Deeper</b> for moOde</span>
+  <div class="hbar">
+    <a class="brand" href="#player" id="brand" aria-label="Listen Deeper Player for moOde"><span class="lg"><svg class="mk" role="img" aria-label="Listen Deeper"><use href="#mark"/></svg></span><span class="lockup"><span class="wm">Listen Deeper</span><span class="desc">Player for moOde</span></span></a>
+    <button id="chip" title="CPU and temperature of the player computer" hidden>…</button>
+    <span id="dot" title="connection to the player"></span>
+  </div>
   <nav id="tabs">
     <button data-v="player" class="on"><span class="i">🎧</span><span>Player</span></button>
     <button data-v="library"><span class="i">📁</span><span>Library</span></button>
@@ -206,8 +204,6 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
     <button data-v="rec"><span class="i">✨</span><span>Recommender</span></button>
     <button data-v="sys"><span class="i">📊</span><span>System</span></button>
   </nav>
-  <button id="chip" title="CPU and temperature of the player computer" hidden>…</button>
-  <span id="dot" title="connection to the player"></span>
 </header>
 <div id="banner"></div>
 <main>
@@ -261,15 +257,16 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
     <div id="sysbody"></div>
     <div id="upd" class="card" style="margin-top:12px"></div>
     <div id="about" class="card" style="margin-top:12px;text-align:center">
-      <span class="lg" style="--mh:64px;margin:4px auto 10px"><svg class="mk" role="img" aria-label="Avis Labs"><use href="#mark"/></svg></span>
-      <div class="wm" style="font-size:22px">Avis Labs</div>
-      <div class="tag" style="margin-top:8px">Listen Deeper</div>
-      <div class="wm" style="font-size:17px;margin-top:16px"><span style="font-weight:700">Deeper</span> for moOde</div>
+      <span class="lg" style="--mh:64px;margin:4px auto 10px"><svg class="mk" role="img" aria-label="Listen Deeper"><use href="#mark"/></svg></span>
+      <div class="wm" style="--wm:24px">Listen Deeper</div>
+      <div class="by" style="margin-top:9px">by Avis Labs</div>
+      <div style="margin-top:18px;font-weight:600">Listen Deeper Player for moOde</div>
       <div class="nodata" style="margin:6px auto 0;max-width:420px;line-height:1.5">Adds recommendations, a live system monitor and a faster player to the moOde audio player. Built to work with moOde; not an official moOde product.</div>
-      <div class="nodata" id="aboutver" style="margin-top:10px">Deeper for moOde</div>
+      <div class="nodata" id="aboutver" style="margin-top:10px">Player for moOde</div>
       <div class="seg" id="themeseg" style="margin:14px auto 0;max-width:320px" role="group" aria-label="Appearance"><button data-t="auto">Auto</button><button data-t="light">Light</button><button data-t="dark">Dark</button></div>
     </div>
   </section>
+  <footer id="foot">© Avis Labs. Listen Deeper is a brand of Avis Labs.</footer>
 </main>
 
 <div id="mini">
@@ -374,7 +371,7 @@ function applyState(st){
   if(hasVol&&!volDrag){$("vol").value=st.volume;$("vnum").textContent=st.volume;$("vicon").textContent=st.volume==0?"🔇":st.volume<40?"🔈":"🔊"}
   const uri=so?so.uri:null;
   if(uri!==artUri){artUri=uri;setArt(uri);mediaSession(so)}
-  document.title=(so?(playing?"▶ ":"")+so.title+" — "+so.artist:"Deeper for moOde · Avis Labs");
+  document.title=(so?(playing?"▶ ":"")+so.title+" — "+so.artist:"Listen Deeper Player for moOde");
   if(st.songid!==prevId||(S&&queueLoaded&&queue.length!==st.length))markCurrent();
   tick();
 }
@@ -767,7 +764,7 @@ function renderUpd(){
 async function loadUpd(refresh){
   try{
     const r=await fetch("/api/selfupdate"+(refresh?"?refresh=1":""));UPD.d=await r.json();
-    $("aboutver").textContent="Deeper for moOde"+(UPD.d.installed?" · version "+sha7(UPD.d.installed.sha):"");
+    $("aboutver").textContent="Player for moOde"+(UPD.d.installed?" · version "+sha7(UPD.d.installed.sha):"");
     if(UPD.waiting){
       const l=UPD.d.last;
       if(l&&l.started>=UPD.t0-10&&l.ok===true){UPD.waiting=false;toast("Updated. Reloading…");setTimeout(()=>location.reload(),1200)}

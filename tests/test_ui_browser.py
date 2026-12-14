@@ -281,19 +281,25 @@ def main():
                      'stroke-opacity="0.55"'):
             check(frag in sym, "the logo is the exact Avis Labs damaru: " + frag[:28])
         check(pg.get_attribute("#mark", "viewBox") == "0 -20 120 160", "with the brand's viewBox")
-        check(pg.inner_text(".brand .wm").strip() == "Avis Labs" and pg.evaluate("getComputedStyle(document.querySelector('.brand .wm')).fontWeight") == "600",
-              "the header has the 'Avis Labs' wordmark (Manrope weight 600)")
-        check(pg.is_visible(".brand .tagline") and pg.inner_text(".brand .tagline").strip() == "Listen Deeper", "wide screens show the full lockup with 'Listen Deeper' beneath the wordmark")
-        m = pg.evaluate("(()=>{const q=s=>document.querySelector(s).getBoundingClientRect();const mk=q('header .mk'),wm=q('.brand .wm'),tg=q('.brand .tagline');return {mw:mk.width,mh:mk.height,wmh:parseFloat(getComputedStyle(document.querySelector('.brand .wm')).fontSize),gap:wm.left-mk.right,tgTop:tg.top,wmBottom:wm.bottom}})()")
-        check(abs(m["mw"] / m["mh"] - 0.75) < 0.02, f"the mark keeps its 3:4 shape: {m['mw']:.0f}x{m['mh']:.0f}")
-        check(abs(m["mh"] - 2.1 * m["wmh"]) < 1.5, f"mark height is 2.1 x the wordmark size ({m['mh']:.1f} vs {2.1 * m['wmh']:.1f})")
-        check(m["tgTop"] >= m["wmBottom"] - 1, "the tagline sits beneath the wordmark")
-        pg.set_viewport_size({"width": 390, "height": 844})
-        check(not pg.is_visible(".brand .tagline") and 32 <= pg.evaluate("document.querySelector('header .mk').getBoundingClientRect().height") <= 48,
-              "phones drop the tagline (wordmark under 24 px) and keep the mark between 32 and 48 px")
+        check(pg.inner_text(".brand .wm").strip() == "Listen Deeper" and pg.evaluate("getComputedStyle(document.querySelector('.brand .wm')).fontWeight") == "600",
+              "the header carries the 'Listen Deeper' wordmark (Manrope weight 600)")
+        check("Avis Labs" not in pg.inner_text("header"), "the header has no 'by Avis Labs' endorsement (that goes in the footer and the About card)")
+        check(pg.inner_text(".brand .desc").strip() == "Player for moOde", "beneath the wordmark: what the app is, 'Player for moOde'")
+        for w_, h_ in ((1100, 800), (390, 844), (844, 390)):
+            pg.set_viewport_size({"width": w_, "height": h_})
+            mk = pg.evaluate("(()=>{const r=document.querySelector('header .mk').getBoundingClientRect();return [r.width,r.height]})()")
+            check(abs(mk[0] / mk[1] - 0.75) < 0.02 and 32 <= mk[1] <= 48, f"the mark keeps its 3:4 shape and stays 32-48 px at {w_} px wide: {mk[0]:.0f}x{mk[1]:.0f}")
         pg.set_viewport_size({"width": 1100, "height": 800})
-        check(pg.is_visible(".prod") and "Deeper" in pg.inner_text(".prod") and "for moOde" in pg.inner_text(".prod"), "wide screens name the app 'Deeper for moOde' next to the lockup")
-        check("Avis Labs" in pg.title() and pg.evaluate("document.querySelector('link[rel=icon]').href.startsWith('data:image/svg+xml')"), "tab title and favicon carry the brand")
+        # the app name must not look like one of the pages
+        d = pg.evaluate("""(()=>{const q=s=>document.querySelector(s),r=s=>q(s).getBoundingClientRect(),cs=s=>getComputedStyle(q(s));
+          return {brandBottom:r('.hbar').bottom,navTop:r('#tabs').top,bandBg:cs('.hbar').backgroundColor,navBg:cs('#tabs').backgroundColor,pageBg:cs('body').backgroundColor,
+                  brandInNav:!!q('#tabs').querySelector('.brand'),onUnderline:cs('#tabs button.on').borderBottomWidth,onColor:cs('#tabs button.on').borderBottomColor,
+                  brandUnderline:cs('.brand').borderBottomWidth,tabs:[...document.querySelectorAll('#tabs button')].map(b=>b.innerText.trim())}})()""")
+        check(d["brandBottom"] <= d["navTop"] + 1 and not d["brandInNav"], "the app name sits in its own band above the tabs, not in the tab row")
+        check(d["bandBg"] != d["pageBg"], "and that band is a different surface from the page")
+        check(d["onUnderline"] == "3px" and d["brandUnderline"] == "0px", "only the current page's tab has the underline marker; the app name never does")
+        check("Listen Deeper" not in " ".join(d["tabs"]) and "moOde" not in " ".join(d["tabs"]), "no tab carries the app's name")
+        check("Listen Deeper" in pg.title() and pg.evaluate("document.querySelector('link[rel=icon]').href.startsWith('data:image/svg+xml')"), "tab title and favicon carry the brand")
         check(pg.evaluate("getComputedStyle(document.getElementById('art')).backgroundImage").startswith("url("), "with no cover, the mark is the cover placeholder")
         # both appearances, and the choice sticks
         pg.click("[data-v=sys]")
@@ -325,8 +331,9 @@ def main():
         pg.wait_for_selector("#dot.ok")
         check(pg.evaluate("document.documentElement.dataset.theme") == "dark", "the chosen appearance is remembered after a reload")
         pg.click("[data-v=sys]")
-        check("Listen Deeper" in pg.inner_text("#about") and "Avis Labs" in pg.inner_text("#about"), "the About card carries the name and the tagline 'Listen Deeper'")
-        check("Deeper for moOde" in pg.inner_text("#about") and "not an official moOde product" in pg.inner_text("#about"), "and says what the app is: it adds to moOde, and it is not an official moOde product")
+        check("Listen Deeper" in pg.inner_text("#about") and "by Avis Labs" in pg.inner_text("#about"), "the About card shows the stacked lockup: 'Listen Deeper' with 'by Avis Labs'")
+        check("© Avis Labs. Listen Deeper is a brand of Avis Labs." in pg.inner_text("#foot"), "the footer carries the company line")
+        check("Listen Deeper Player for moOde" in pg.inner_text("#about") and "not an official moOde product" in pg.inner_text("#about"), "and says what the app is: it adds to moOde, and it is not an official moOde product")
         pg.screenshot(path=os.path.join(tempfile.gettempdir(), "brand_dark_sys.png"), full_page=True)
         pg.click("#themeseg [data-t=auto]")
         check(pg.evaluate("document.documentElement.dataset.theme") is None, "Auto goes back to following the device")

@@ -353,7 +353,7 @@ def reload_server():
 # ------------------------------------------------------------------------------------------------ page
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Deeper for moOde · Recommender</title>
+<title>Listen Deeper Recommender for moOde</title>
 <script>try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
 <style>
 :root{--bg:#F4F1EA;--fg:#121417;--mut:#5F5849;--card:#FBF9F5;--bd:#D9D2C3;--ok:#23706E;--bad:#A8322A;--warn:#7A5529;--brass:#B8864B;--btn:#23706E;--btnfg:#fff;--warnbg:#F6E6E3;color-scheme:light;
@@ -372,15 +372,18 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--brass);outline-
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}label{font-size:13px;color:var(--mut);display:flex;gap:6px;align-items:center}
 .bar{height:8px;background:var(--bd);border-radius:4px;overflow:hidden;margin:6px 0}.bar i{display:block;height:100%;width:0;background:var(--brass);transition:width .5s}
 pre{margin:8px 0 0;background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:8px 10px;font:12px/1.4 var(--mono);max-height:240px;overflow:auto;white-space:pre-wrap;word-break:break-word}
-.lg{display:inline-flex;background:var(--plate);padding:calc(50.4px*var(--platek));border-radius:22%;flex:none}.lg svg{height:50.4px;width:37.8px;display:block}
+.lg{display:inline-flex;background:var(--plate);padding:calc(44px*var(--platek));border-radius:22%;flex:none}.lg svg{height:44px;width:33px;display:block}
 :root{--plate:transparent;--platek:0}@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--plate:#F4F1EA;--platek:.14}}:root[data-theme=dark]{--plate:#F4F1EA;--platek:.14}
-.hd{display:flex;align-items:center;gap:10.8px;margin-bottom:6px}.hd .lk{display:flex;flex-direction:column}
-.hd .lk b{font:600 24px/1 var(--brand);letter-spacing:.01em}.hd .lk i{font:300 10px/1 var(--brand);font-style:normal;letter-spacing:.2em;color:var(--warn);margin-top:5px}
-@media(max-width:480px){.lg{padding:calc(34px*var(--platek))}.lg svg{height:34px;width:25.5px}.hd{gap:9px}.hd .lk b{font-size:18px}.hd .lk i{display:none}}
+.hd{display:flex;align-items:center;gap:10px;margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--bd)}.hd .lk{display:flex;flex-direction:column}
+.hd .lk b{font:600 20px/1 var(--brand);letter-spacing:.01em}.hd .lk i{font:500 12px/1.2 var(--sans);font-style:normal;color:var(--mut);margin-top:5px}
+footer{margin-top:22px;text-align:center;color:var(--mut);font-size:12px}
+.emb .hd,.emb footer{display:none}.emb main{padding-top:10px}
+@media(max-width:480px){.lg{padding:calc(36px*var(--platek))}.lg svg{height:36px;width:27px}.hd .lk b{font-size:18px}}
 #msg{min-height:20px;font-size:13px;margin:4px 0;color:var(--mut)}
 #fw{border:2px solid var(--bad);background:var(--warnbg);border-radius:8px;padding:10px 12px;margin:8px 0;font-size:.92em;line-height:1.45}
 </style></head><body><main>
-<div class="hd"><span class="lg"><svg viewBox="0 -20 120 160" role="img" aria-label="Avis Labs"><path d="M40 4 Q60 -5 80 4" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round"/><path d="M30 -6 Q60 -17 90 -6" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round" stroke-opacity="0.55"/><path d="M40 116 Q60 125 80 116" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round"/><path d="M30 126 Q60 137 90 126" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round" stroke-opacity="0.55"/><polygon points="26,18 94,18 64,58 56,58" fill="#121417"/><ellipse cx="60" cy="18" rx="34" ry="7" fill="#121417"/><ellipse cx="60" cy="18" rx="28" ry="4" fill="none" stroke="#F4F1EA" stroke-opacity="0.35" stroke-width="1"/><polygon points="56,62 64,62 94,102 26,102" fill="#B8864B"/><ellipse cx="60" cy="102" rx="34" ry="7" fill="#B8864B"/><rect x="51" y="55" width="18" height="10" rx="2" fill="#7A5529"/><path d="M52 60 Q36 68 22 80" fill="none" stroke="#121417" stroke-width="1.5"/><circle cx="22" cy="80" r="5" fill="#121417"/><path d="M68 60 Q84 54 99 42" fill="none" stroke="#121417" stroke-width="1.5"/><circle cx="99" cy="42" r="5" fill="#121417"/></svg></span><span class="lk"><b>Avis Labs</b><i>Listen Deeper</i></span></div><h1><b style="font-weight:700">Deeper</b> for moOde · Recommender</h1><div class="sub">Control page · refreshes every 3 seconds · <span id="t"></span></div>
+<div class="hd"><span class="lg"><svg viewBox="0 -20 120 160" role="img" aria-label="Listen Deeper"><path d="M40 4 Q60 -5 80 4" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round"/><path d="M30 -6 Q60 -17 90 -6" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round" stroke-opacity="0.55"/><path d="M40 116 Q60 125 80 116" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round"/><path d="M30 126 Q60 137 90 126" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round" stroke-opacity="0.55"/><polygon points="26,18 94,18 64,58 56,58" fill="#121417"/><ellipse cx="60" cy="18" rx="34" ry="7" fill="#121417"/><ellipse cx="60" cy="18" rx="28" ry="4" fill="none" stroke="#F4F1EA" stroke-opacity="0.35" stroke-width="1"/><polygon points="56,62 64,62 94,102 26,102" fill="#B8864B"/><ellipse cx="60" cy="102" rx="34" ry="7" fill="#B8864B"/><rect x="51" y="55" width="18" height="10" rx="2" fill="#7A5529"/><path d="M52 60 Q36 68 22 80" fill="none" stroke="#121417" stroke-width="1.5"/><circle cx="22" cy="80" r="5" fill="#121417"/><path d="M68 60 Q84 54 99 42" fill="none" stroke="#121417" stroke-width="1.5"/><circle cx="99" cy="42" r="5" fill="#121417"/></svg></span><span class="lk"><b>Listen Deeper</b><i>Recommender for moOde · control page</i></span></div>
+<div class="sub">Refreshes every 3 seconds · <span id="t"></span></div>
 <div class="card"><h2>Running now</h2><div id="svc"></div></div>
 <div class="card"><h2>Player</h2><div id="player"></div></div>
 <div class="card"><h2>Library</h2><div id="lib"></div></div>
@@ -405,7 +408,8 @@ pre{margin:8px 0 0;background:var(--bg);border:1px solid var(--bd);border-radius
 <div class="card"><h2>Learning</h2><div id="learn"></div>
  <div class="btns"><button id="lt" class="sec">Turn learning off</button></div></div>
 <div class="card"><h2>Recent plays</h2><div id="recent"></div></div>
-</main><script>
+<footer>© Avis Labs. Listen Deeper is a brand of Avis Labs.</footer></main><script>
+if(window.top!==window.self)document.documentElement.classList.add("emb");
 const $=id=>document.getElementById(id);
 function row(label,val,cls){const r=document.createElement('div');r.className='row';const a=document.createElement('span');
  if(cls){const d=document.createElement('i');d.className='dot '+cls;a.appendChild(d)}a.appendChild(document.createTextNode(label));
