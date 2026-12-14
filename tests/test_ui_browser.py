@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+"""Drives the page (ui/app.html) in a real headless Chromium against a fake MPD: browse, queue, play, search,
+playlists, pushed updates, tabs. Skipped (exit 0) where Playwright and its browser are not installed.
+
+  pip install playwright && playwright install chromium     # once
+  python tests/test_ui_browser.py
+"""
+import os
+import struct
+import sys
+import tempfile
+import threading
+import time
+import zlib
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+os.environ.update(MUSICREC_DATA=tempfile.mkdtemp(prefix="uidata-"), MUSICREC_ENV="/nonexistent")
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    print("Playwright is not installed: browser test skipped")
+    sys.exit(0)
+import fake_mpd  # noqa: E402
+import player as P  # noqa: E402
+import sysmon  # noqa: E402
+import selfupdate as su  # noqa: E402
+import config  # noqa: E402
+import json  # noqa: E402
+import webui  # noqa: E402
+
+passed = []
+
+
+def check(cond, what):
+    if not cond:
+        raise AssertionError(what)
+    passed.append(what)
+    print("  ok  ", what)
+
+
+def png(w, h, rgb):
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    def ch(t, d):
+        c = struct.pack(">I", len(d)) + t + d
+        return c + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(raw)) + ch(b"IEND", b"")
+
+
+def song(folder, n, title, artist, album):
+    return {"file": f"NAS/Music/{folder}/{n:02d} {title}.flac", "title": title, "artist": artist, "album": album,
+            "albumartist": artist, "track": str(n), "duration": 200.0}
+
+
+def main():
+    songs = [song("Album A", 1, "Alpha", "Ann", "Album A"), song("Album A", 2, "Beta", "Ann", "Album A"),
+             song("Album A", 3, "Gamma - a very long song title that just goes on and on (Remastered 2004 Version) [Live at the Royal Albert Hall]", "Ann, Bob, Cara and the Very Long Named Orchestra", "Album A"), song("Album B", 1, "Delta", "Bob", "Album B")]
+    mpd = fake_mpd.FakeMPD(songs, covers={"NAS/Music/Album A": png(300, 300, (200, 80, 60))})
+    _, port = fake_mpd.serve(mpd)
+    pl = P.Player("127.0.0.1", port, moode_web="")
+    pl.start()
+    webui.HOOKS["player"] = pl
+    mon = sysmon.Sampler(data_dir=tempfile.gettempdir(), interval=0.3).start()
+    webui.HOOKS["sysmon"] = mon
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), webui.Handler)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}/"
+
+    def clock():                                   # like MPD: the song advances while playing
+        while True:
+            time.sleep(1)
+            with mpd.cv:
+                if mpd.state == "play":
+                    mpd.elapsed += 1
+    threading.Thread(target=clock, daemon=True).start()
+
+    errs = []
+    with sync_playwright() as p:
+        try:
+            b = p.chromium.launch()
+        except Exception as e:
+            print("no browser available:", str(e)[:100], "-> browser test skipped")
+            return
+        pg = b.new_page(viewport={"width": 1100, "height": 800})
+        pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        t0 = time.time()
+        pg.goto(url)
+        pg.wait_for_selector("#dot.ok", timeout=5000)
+        check(time.time() - t0 < 3, "the page loads and connects at once")
+        pg.click("[data-v=library]")
+        pg.wait_for_selector("#lib .row")
+        for name in ("Music", "Album A", "Alpha"):            # NAS > Music > Album A
+            pg.click("#lib .row")
+            pg.wait_for_function(f"document.getElementById('lib').innerText.includes('{name}')")
+        check("Alpha" in pg.inner_text("#lib") and "Gamma" in pg.inner_text("#lib"), "browsing folders down to songs")
+        pg.click("#lib .row")
+        pg.wait_for_selector("#sheet button")
+        pg.click("#sheet button:has-text('Add to queue')")
+        pg.click("[data-v=player]")
+        pg.wait_for_selector("#queue .row")
+        check("Alpha" in pg.inner_text("#queue"), "a song added from the library shows in the queue (pushed, no reload)")
+        pg.click("#queue .row")
+        pg.wait_for_function("document.getElementById('ttl').textContent==='Alpha'")
+        check(pg.inner_text("#bplay") == "⏸", "playing: the button shows pause")
+        t1 = pg.inner_text("#tel")
+        time.sleep(2.3)
+        check(pg.inner_text("#tel") != t1, "the time moves on by itself between updates")
+        pg.click("#bplay")
+        pg.wait_for_function("document.getElementById('bplay').textContent==='▶'")
+        check(mpd.state == "pause", "pause reaches the player")
+        pg.click("#mrandom")
+        pg.wait_for_function("document.getElementById('mrandom').classList.contains('on')")
+        check(mpd.opts["random"] == 1, "shuffle toggles")
+        check(pg.evaluate("document.getElementById('art').naturalWidth") == 300, "cover art shows")
+        with pl.art_lock:
+            pl.art.clear()
+        mpd.art_delay = 1.5
+        pg.evaluate("setArt('NAS/Music/Album A/03 Slow.flac')")
+        check(pg.evaluate("document.getElementById('art').classList.contains('loading')"), "a shimmer shows while the cover is fetched")
+        t0 = time.time()
+        pg.click("#mrandom")                                    # the controls answer while the cover is still loading
+        pg.wait_for_function("!document.getElementById('mrandom').classList.contains('on')")
+        check(time.time() - t0 < 1.0, "controls stay quick during a slow cover")
+        pg.wait_for_function("!document.getElementById('art').classList.contains('loading')", timeout=8000)
+        check(pg.evaluate("document.getElementById('art').naturalWidth") == 300, "the cover replaces the shimmer when it arrives")
+        mpd.art_delay = 0
+        with mpd.cv:
+            mpd.volume = 33
+            mpd.emit("mixer")
+        pg.wait_for_function("document.getElementById('vol').value==='33'")
+        check(True, "a volume change made elsewhere shows up on the page")
+        with mpd.cv:
+            mpd.fixed_volume = True
+            mpd.emit("mixer")
+        pg.wait_for_function("document.getElementById('volrow').style.display==='none'")
+        check("fixed" in pg.inner_text("#fixedvol").lower(), "a fixed-volume player hides the slider and says so")
+        pg.click("[data-v=library]")
+        pg.fill("#q", "Delt")
+        pg.wait_for_function("document.getElementById('lib').innerText.includes('Delta')")
+        check(True, "search")
+        pg.fill("#q", "")
+        pg.click("[data-v=player]")
+        pg.click("#qsave")
+        pg.wait_for_selector("#askin")
+        pg.fill("#askin", "Evening")
+        pg.click("#askok")
+        pg.click("[data-v=playlists]")
+        pg.wait_for_selector("#pl .row")
+        check("Evening" in pg.inner_text("#pl"), "save the queue as a playlist")
+        pg.click("[data-v=rec]")
+        pg.wait_for_function("document.getElementById('recf').getAttribute('src')==='/status'")
+        pg.click("[data-v=player]")
+        check(pg.get_attribute("#recf", "src") is None, "the recommender page stops running when you leave its tab")
+        pg.set_viewport_size({"width": 390, "height": 800})
+        pg.click("[data-v=library]")
+        check(pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "no sideways scrolling on a phone")
+        pg.click("[data-v=player]")
+        check(pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), "and on the player")
+        # --- loading behaviour: instant where possible, explicit where waiting, never stale, never silent
+        pg.set_viewport_size({"width": 1100, "height": 800})
+        pg.click("[data-v=library]")
+        pg.evaluate("cache.clear()")
+        mpd.delays = {"lsinfo": 1.2}
+        pg.click("#libhead [data-go='']")
+        check(pg.evaluate("document.querySelectorAll('#lib .sk').length") > 0, "a folder that is still loading shows placeholders at once")
+        check(pg.evaluate("document.querySelectorAll('#libhead .crumbs').length") == 1, "and the path is already shown")
+        pg.wait_for_selector("#lib .row", timeout=6000)
+        check(pg.evaluate("document.querySelectorAll('#lib .sk').length") == 0, "the placeholders give way to the content")
+        pg.click("#libhead [data-go='']")
+        check(pg.evaluate("document.querySelectorAll('#lib .row').length") > 0, "a folder seen before opens instantly (no wait at all)")
+        pg.wait_for_function("true")
+        pg.click("#lib .row")                                   # NAS: not seen yet, slow
+        pg.click("#libhead [data-go='']")                       # back to the root at once (instant), while NAS is still loading
+        time.sleep(2.0)                                         # the slow answer for NAS arrives now and must be ignored
+        txt = pg.inner_text("#lib")
+        check("NAS" in txt and "Music" not in txt, "a slow answer for an old click never overwrites what you are looking at now")
+        pg.evaluate("cache.clear()")
+        mpd.delays = {}
+        mpd.fail = {"lsinfo"}
+        pg.click("#libhead [data-go='']")
+        pg.wait_for_selector("#lib .retry", timeout=4000)
+        check("Could not load" in pg.inner_text("#lib"), "a failure is said out loud, with a retry button")
+        mpd.fail = set()
+        pg.click("#lib .retry")
+        pg.wait_for_selector("#lib .row", timeout=4000)
+        check(True, "retry works")
+        errs[:] = [e for e in errs if "status of 400" not in e]   # the browser logs the failure we caused on purpose
+        pg.click("[data-v=player]")
+        pg.wait_for_selector("#queue .row")
+        n = pg.evaluate("document.querySelectorAll('#queue .row').length")
+        mpd.delays = {"deleteid": 1.2}
+        pg.click("#queue .row .more")
+        pg.click("#sheet button:has-text('Remove from queue')")
+        check(pg.evaluate("document.querySelectorAll('#queue .row').length") == n - 1, "removing a song from the queue shows at once")
+        check("Removing" in pg.inner_text("#toast"), "and a progress note says it is being done")
+        pg.wait_for_function("document.getElementById('toast').style.display==='none' || !document.getElementById('toast').innerText.includes('Removing')", timeout=6000)
+        mpd.delays = {}
+        # --- phones: nothing may be wider than the screen, tabs at the bottom, the mini player above them
+        gamma = songs[2]["file"]
+        pg.set_viewport_size({"width": 390, "height": 844})
+        pg.evaluate("api('queue',{action:'add',uris:[%r]})" % gamma)
+        pg.click("[data-v=player]")
+        pg.wait_for_selector("#queue .row:has-text('Gamma')")
+        pg.click("#queue .row:has-text('Gamma')")
+        pg.wait_for_function("document.getElementById('ttl').textContent.startsWith('Gamma')")
+        fits = "document.documentElement.scrollWidth <= window.innerWidth"
+        check(pg.evaluate(fits), "a very long title does not make the player page wider than the phone")
+        r = pg.evaluate("(()=>{const q=e=>document.getElementById(e).getBoundingClientRect();return {nb:q('tabs').bottom,nt:q('tabs').top,vh:innerHeight,pb:q('bplay').bottom,pr:q('bplay').right,vw:innerWidth}})()")
+        check(abs(r["nb"] - r["vh"]) < 2, "the tabs sit at the bottom of the screen (thumb reach)")
+        check(r["pr"] <= r["vw"] and r["pb"] < r["nt"] + 400, "the play button is on screen")
+        pg.click("[data-v=library]")
+        pg.wait_for_selector("#lib .row, #lib .empty")
+        check(pg.evaluate(fits), "and the library page")
+        r = pg.evaluate("(()=>{const q=e=>document.getElementById(e).getBoundingClientRect();return {mb:q('mini').bottom,nt:q('tabs').top,vis:getComputedStyle(document.getElementById('mini')).display}})()")
+        check(r["vis"] != "none" and r["mb"] <= r["nt"] + 1, "the mini player sits above the tabs")
+        pg.set_viewport_size({"width": 360, "height": 640})
+        pg.click("[data-v=player]")
+        check(pg.evaluate(fits), "a small phone fits too")
+        pg.set_viewport_size({"width": 844, "height": 390})
+        pg.click("[data-v=player]")
+        check(pg.evaluate(fits) and pg.evaluate("document.getElementById('tabs').getBoundingClientRect().top < 100"),
+              "a phone held sideways fits, with the tabs back at the top")
+        pg.set_viewport_size({"width": 768, "height": 1024})
+        check(pg.evaluate(fits) and pg.evaluate("getComputedStyle(document.getElementById('v-player').querySelector('.grid')).gridTemplateColumns.split(' ').length") == 2,
+              "a tablet gets two columns")
+        pg.set_viewport_size({"width": 1100, "height": 800})
+        # starting from a stop: slow start is shown, an empty queue is explained
+        pg.set_viewport_size({"width": 1100, "height": 800})
+        pg.click("[data-v=player]")
+        pl.command({"cmd": "stop"})
+        pg.wait_for_function("document.getElementById('bplay').textContent.trim()==='\u25b6'")
+        check(pl.queue() != [], "(the queue has songs for the slow-start check)")
+        mpd.delays["play"] = 2.0
+        pg.click("#bplay")
+        pg.wait_for_selector("#bplay .spin", timeout=500)
+        check("Starting" in pg.inner_text("#toast"), "a slow start shows a spinner and 'Starting playback' at once")
+        pg.wait_for_function("document.getElementById('bplay').textContent.trim()==='\u23f8'", timeout=6000)
+        check(not pg.is_visible("#toast") or "Starting" not in pg.inner_text("#toast"), "and it clears when playback begins")
+        mpd.delays["play"] = 0
+        pl.command({"cmd": "stop"})
+        pl.queue_action({"action": "clear"})
+        pg.wait_for_function("document.getElementById('bplay').textContent.trim()==='\u25b6'")
+        pg.click("#bplay")
+        pg.wait_for_function("document.getElementById('toast').innerText.includes('queue is empty')", timeout=1500)
+        check(mpd.state == "stop" and pg.inner_text("#bplay").strip() == "\u25b6", "an empty queue says so and the button stays as it was")
+        # system monitor
+        pg.set_viewport_size({"width": 1100, "height": 800})
+        pg.wait_for_function("!document.getElementById('chip').hidden", timeout=6000)
+        check(pg.inner_text("#chip").strip() != "…", "the header shows CPU (and temperature when there is a sensor)")
+        pg.click("#chip")
+        pg.wait_for_selector("#v-sys.on .big", timeout=6000)
+        check(pg.evaluate("location.hash") == "#sys" and "CPU" in pg.inner_text("#sysbody") and "Memory" in pg.inner_text("#sysbody"),
+              "the chip opens the System tab with CPU and memory")
+        check(pg.locator("#sysbody svg.spark").count() >= 1, "graphs are drawn")
+        pg.wait_for_function("document.getElementById('sysbody').innerText.includes('Most memory, last hour')", timeout=15000)
+        check("MB" in pg.inner_text("#sysbody .peaks"), "the 'What is running' tile names the program that used the most memory in the last hour")
+        check(pg.inner_text("#sysbody").count("Highest, last hour") >= 2, "CPU and memory tiles show the highest reading of the last hour")
+        a = pg.inner_text("#sysbody .cores")
+        check("Core 1" in a and "Running for" in pg.inner_text("#sysbody"), "per-core bars and details are shown")
+        pg.wait_for_timeout(2600)
+        check(pg.locator("#sysbody .big").count() >= 2, "the numbers keep refreshing without the page flickering to blank")
+        pg.set_viewport_size({"width": 390, "height": 844})
+        check(pg.evaluate(fits), "the System tab fits a phone")
+        r = pg.evaluate("(()=>{const b=[...document.querySelectorAll('#tabs button')].map(x=>x.getBoundingClientRect());return {n:b.length,l:Math.min(...b.map(x=>x.left)),r:Math.max(...b.map(x=>x.right)),w:innerWidth}})()")
+        check(r["n"] == 5 and r["l"] >= 0 and r["r"] <= r["w"] + 1, "five tabs fit the phone's bottom bar")
+        pg.set_viewport_size({"width": 1100, "height": 800})
+        pg.click("[data-v=player]")
+        # the player goes away and comes back
+        pg.screenshot(path=os.path.join(tempfile.gettempdir(), "player_mobile.png"))
+        # software update card
+        vf = Path(tempfile.mkdtemp(prefix="ver-")) / "VERSION"
+        su.VERSION_FILE = vf
+        vf.write_text(json.dumps({"sha": "a" * 40, "ref": "main", "at": time.time() - 86400}))
+        newsha = "b" * 40
+        su.latest = lambda force=False: {"sha": newsha, "message": "Faster page and a System tab", "date": "2026-12-14T00:00:00Z", "ref": "main"}
+        sf = config.DATA / "selfupdate.json"
+        def write_state(phase, msg, ok=None):
+            d = {"phase": phase, "message": msg, "from": "a" * 40, "to": newsha, "started": time.time(), "updated": time.time()}
+            if ok is not None:
+                d["ok"] = ok
+            sf.write_text(json.dumps(d))
+        def good_start(embedder_running=False):
+            def go():
+                write_state("downloading", "Downloading the latest code (main) from GitHub")
+                time.sleep(1.5)
+                write_state("installing", "Installing the new version (this restarts the page; music keeps playing)")
+                time.sleep(1.5)
+                vf.write_text(json.dumps({"sha": newsha, "ref": "main", "at": time.time()}))
+                write_state("done", "Updated to bbbbbbb", True)
+            threading.Thread(target=go, daemon=True).start()
+            return True, "Update started."
+        su.start = good_start
+        su.SYSTEMCTL = "/bin/true"
+        _isdir = os.path.isdir
+        os.path.isdir = lambda x: True if x == "/run/systemd/system" else _isdir(x)
+        pg.set_viewport_size({"width": 1100, "height": 800})
+        pg.click("[data-v=sys]")
+        pg.wait_for_selector("#upd .upd-badge", timeout=6000)
+        txt = pg.inner_text("#upd")
+        check("aaaaaaa" in txt and "bbbbbbb" in txt and "Update available" in txt and "Faster page" in txt,
+              "the update card shows the installed version, the newest one on GitHub and that an update is available")
+        pg.click("#updask")
+        check("Music keeps playing" in pg.inner_text("#upd") and "put back automatically" in pg.inner_text("#upd"), "'Update now' first explains what will happen")
+        pg.click("#updno")
+        check(pg.locator("#updgo").count() == 0 and pg.locator("#updask").count() == 1, "and can be cancelled")
+        pg.click("#updask")
+        pg.click("#updgo")
+        pg.wait_for_function("document.getElementById('upd').innerText.includes('Downloading')", timeout=5000)
+        check("restarts" in pg.inner_text("#upd") or "goes away" in pg.inner_text("#upd"), "progress is shown with a spinner, and what to expect")
+        check(pg.locator("#updgo,#updask").count() == 0, "the buttons are gone while it runs")
+        pg.wait_for_function("document.getElementById('upd').innerText.includes('Installing')", timeout=5000)
+        with pg.expect_navigation(timeout=15000):
+            pass                                           # the page reloads itself when the update reports success
+        pg.wait_for_selector("#upd .upd-badge", timeout=8000)
+        check("Up to date" in pg.inner_text("#upd") and "bbbbbbb" in pg.inner_text("#upd"), "after the update the page reloads and shows the new version, up to date")
+        # a failed update
+        sf.unlink()
+        vf.write_text(json.dumps({"sha": "a" * 40, "ref": "main", "at": time.time()}))
+        def bad_start(embedder_running=False):
+            threading.Timer(0.8, lambda: write_state("failed", "the installer failed: the previous version was restored", False)).start()
+            return True, "Update started."
+        su.start = bad_start
+        pg.click("[data-v=sys]")
+        pg.click("#updask"); pg.click("#updgo")
+        pg.wait_for_function("document.getElementById('upd').innerText.includes('last update failed')", timeout=8000)
+        check("previous version was restored" in pg.inner_text("#upd") and pg.locator("#updask").count() == 1, "a failed update is reported with the reason, and can be retried")
+        # refused (for example the embedder is running)
+        sf.unlink()
+        su.start = lambda embedder_running=False: (False, "The embedder is running. Stop it (or wait until it finishes) and then update.")
+        pg.click("#updask"); pg.click("#updgo")
+        pg.wait_for_function("document.getElementById('upd').innerText.includes('embedder is running')", timeout=5000)
+        check(pg.locator("#updask").count() == 1, "a refusal is shown in words and nothing is left spinning")
+        # installed from another branch than the update branch
+        vf.write_text(json.dumps({"sha": "a" * 40, "ref": "player-ui", "at": time.time()}))
+        os.environ["MUSICREC_UPDATE_REF"] = "main"
+        pg.click("[data-v=player]"); pg.click("[data-v=sys]")
+        pg.wait_for_selector("#upd .warnbox", timeout=5000)
+        check("player-ui" in pg.inner_text("#upd .warnbox") and "replaced" in pg.inner_text("#upd .warnbox"),
+              "a copy installed from another branch is warned that updating replaces it")
+        pg.set_viewport_size({"width": 390, "height": 844})
+        check(pg.evaluate(fits), "the update card fits a phone")
+        pg.set_viewport_size({"width": 1100, "height": 800})
+        os.path.isdir = _isdir
+        # control page: running while music plays needs a clear warning and a tick
+        cp = b.new_page(viewport={"width": 900, "height": 900})
+        cp.goto(url + "status")
+        cp.wait_for_selector("#go")
+        check(not cp.is_visible("#fw") and cp.is_enabled("#go"), "normally Start embedding is plain, with no warning")
+        cp.check("#force")
+        check(cp.is_visible("#fw") and "break up" in cp.inner_text("#fw") and "network" in cp.inner_text("#fw"),
+              "ticking 'run even while music is playing' shows the strong warning with the consequences")
+        check(cp.is_disabled("#go") and "music may break up" in cp.inner_text("#go"), "Start is disabled and says what it will do")
+        cp.check("#ack")
+        check(cp.is_enabled("#go"), "it only enables after 'I understand'")
+        cp.uncheck("#force")
+        check(not cp.is_visible("#fw") and not cp.is_checked("#ack") and cp.is_enabled("#go"), "unticking clears the warning and the tick")
+        errs[:] = [e for e in errs if "status of 409" not in e]       # the refusal we provoked on purpose
+        b.close()
+    check(not errs, "no errors in the browser console" + (": " + "; ".join(errs[:3]) if errs else ""))
+    print(f"\nall {len(passed)} checks passed")
+
+
+if __name__ == "__main__":
+    main()

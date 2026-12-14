@@ -94,6 +94,28 @@ class DriveNames:
         return f"{prefix}/{inner}" if prefix else None
 
 
+class PathMap:
+    """Library song names <-> moOde/MPD paths. One place for the three layouts: a plain prefix (MPD_PREFIX), matching
+    by album folder and file name (MPD_PREFIX=@leaf), and the extra drives (USB/<name>, NAS/<name>)."""
+
+    def __init__(self, prefix):
+        self.prefix = (prefix or "").strip("/")
+        self.leaf = LeafMap() if self.prefix == "@leaf" else None
+        self.drive_names = DriveNames()
+
+    def to_rel(self, uri):
+        if self.leaf:
+            return self.leaf.to_rel(uri)
+        return self.drive_names.to_rel(uri) or uri_to_rel(uri, self.prefix)
+
+    def to_uri(self, rel, client):
+        if self.leaf:
+            return self.leaf.to_uri(rel, client)
+        if drives.root_of(rel):
+            return self.drive_names.to_uri(rel)
+        return rel_to_uri(rel, self.prefix)
+
+
 class LeafMap:
     """Match library songs and player songs by (album folder, file name) when the full paths differ."""
     REFRESH = 600
@@ -187,8 +209,7 @@ class Helper:
         self.status_text = "starting"
         self.host, self.port, self.password = a.mpd_host, a.mpd_port, a.mpd_password
         self.prefix = (a.mpd_prefix or "").strip("/")
-        self.leaf = LeafMap() if self.prefix == "@leaf" else None
-        self.drive_names = DriveNames()
+        self.pathmap = PathMap(self.prefix)
         self.server = (getattr(a, "server", "") or "").rstrip("/")
         self.ahead, self.poll = a.ahead, a.poll
         self.playlog = PlayLog(config.DATA / "plays.sqlite")
@@ -210,16 +231,10 @@ class Helper:
         return eventlog.get()
 
     def to_rel(self, uri):
-        if self.leaf:
-            return self.leaf.to_rel(uri)
-        return self.drive_names.to_rel(uri) or uri_to_rel(uri, self.prefix)
+        return self.pathmap.to_rel(uri)
 
     def to_uri(self, rel):
-        if self.leaf:
-            return self.leaf.to_uri(rel, self.c)
-        if drives.root_of(rel):
-            return self.drive_names.to_uri(rel)
-        return rel_to_uri(rel, self.prefix)
+        return self.pathmap.to_uri(rel, self.c)
 
     # ---- the event log ----------------------------------------------------------------------------------
     def ev(self, type, now=None, **kw):

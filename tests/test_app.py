@@ -71,8 +71,10 @@ def main():
     check(code == 200 and json.loads(body)["songs"] > 1000, "/health reports the loaded songs")
     code, body = call("/next", {"context": start[:2], "k": 2})
     check(code == 200 and len(json.loads(body)["tracks"]) == 2, "/next answers on the same port")
-    code, body = call("/")
+    code, body = call("/status")
     check(code == 200 and b"Music recommender" in body, "the control page is served on the same port")
+    code, body = call("/")
+    check(code == 200 and b"moOde player" in body, "and the player page is the home page")
     code, _ = call("/api/embed/start", {})
     check(code == 403, "the page's start/stop calls refuse requests that do not come from the page")
 
@@ -83,6 +85,10 @@ def main():
     wait_for(lambda: json.loads(call("/api/status")[1])["helper"]["ok"], "helper reported as connected")
     check(s["library"]["songs"] > 1000, "status: library counts present")
     check(s["embedder"]["running"] is False, "status: embedder idle")
+    code, body = call("/api/system")
+    sysd = json.loads(body)
+    check(code == 200 and "ok" in sysd and "hist" in sysd, "/api/system answers (CPU, memory, temperature)")
+    check("hist" not in json.loads(call("/api/system?history=0")[1]), "and ?history=0 leaves the graph data out")
 
     print("the helper asks the recommender directly")
     check(helper.suggest == state.suggest, "helper calls the recommender in-process, not over HTTP")

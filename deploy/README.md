@@ -213,6 +213,14 @@ Besides `--library`, the scan looks at every drive that is mounted under `/media
 - **Restore:** `musicrec restore FILE.zip` (or `sudo bash install.sh --restore FILE.zip`) adds the databases that are missing. A database that already exists is never replaced or merged; to replace one on purpose, move it away yourself first.
 - Copying from your Mac with rsync: use `--ignore-existing`, so nothing already on the Pi is overwritten.
 
+## The player page
+
+`http://<pi>:8780/` is now a player: **Player** (now playing, seek, volume, shuffle/repeat/single/consume, the queue with the recommender's songs marked), **Library** (folders, artists, albums, search; play, play next, add, "start radio from this song"), **Playlists** (save the queue, load, rename, delete, add songs) and **Recommender** (the status page, also at `/status`). It talks to moOde's MPD directly, so it works while moOde's own page is slow.
+
+It is one page that loads once: after that it only calls small API routes (`/api/player/...`), and changes made anywhere (moOde's own page, a phone app, the helper) are pushed to it over a single event stream, so nothing polls. A reload costs a "304 Not Modified". It needs `MPD_HOST` to be set; without it the Player tabs say so.
+
+Output device, volume type and NAS mounting come in a later step and will use moOde's own interfaces.
+
 ## Troubleshooting: "No space left on device" while installing
 
 On a Pi, plain `pip install torch` downloads several GB of NVIDIA CUDA packages that a Pi cannot use, and unpacks them into `/tmp`, which on moOde lives in memory. `install.sh` avoids both: it installs the small CPU-only PyTorch and gives pip a temporary folder on the disk. If an earlier run left a half-finished `.venv` full of NVIDIA packages, the installer removes it and starts again.
@@ -230,3 +238,25 @@ Copy `~/nas-embed-data/embeddings.sqlite` to the Pi, then on the Pi: `musicrec m
 If the same songs have different folder paths on the two machines (for example the laptop's own library and the Pi's NAS), match them by album folder, file name and length instead. Copy the laptop's `embeddings.sqlite` **and** `library.sqlite` to the Pi, then:
 
     musicrec merge ~/laptop-embeddings.sqlite --library ~/laptop-library.sqlite --model clap
+
+
+## Updating from the page ("Update now")
+
+The **System** tab has a *Software update* card: it shows the installed version and the newest one on GitHub, and **Update now**
+downloads the code from the `main` branch and installs it. What happens, in order:
+
+1. Downloads the archive and checks it (a bad or incomplete download changes nothing).
+2. Saves the current code to `data/previous-code.tgz`.
+3. Unpacks the new code over the old. `data/`, `.venv`, `hf_cache` and `musicrec.env` are never touched.
+4. Runs `install.sh --quick`: Python packages, service files, restart. No apt, no model download, no library scan.
+5. Waits for the app to answer again. If it doesn't, or the install fails, the previous code is put back and the page says so.
+
+Music keeps playing during an update (MPD is separate), but the page is gone for about a minute. It is refused while the
+embedder runs. Progress: `data/selfupdate.json`; log: `data/selfupdate.log`.
+
+- It installs the branch in `MUSICREC_UPDATE_REF` in `musicrec.env` (default `main`; the installer's `--update-ref NAME` sets it).
+  If this copy was installed from another branch, the card warns that updating replaces it.
+- It needs the service files from the installer: run the installer command once more after the first install of this feature
+  (the button then works). The sudo rule allows exactly one more command: starting `musicrec-selfupdate.service`.
+- Anyone on your network who can open the page can start an update (as with the embedder buttons). The only source is the
+  GitHub repository above, over HTTPS.

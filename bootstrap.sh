@@ -39,6 +39,8 @@ fi
 
 mkdir -p "$DEST"
 tar -xzf "$TMP/src.tgz" -C "$DEST" --strip-components=1   # overwrites code only; data/ .venv etc. are not in the archive
+SHA="$(gzip -dc "$TMP/src.tgz" 2>/dev/null | head -c 4096 | grep -a -o 'comment=[0-9a-f]\{40\}' | head -1 | cut -d= -f2 || true)"
+[ -z "$SHA" ] || printf '{"sha":"%s","ref":"%s","at":%s}\n' "$SHA" "$REF" "$(date +%s)" > "$DEST/VERSION"
 chown -R "$USER_NAME" "$DEST"
 echo "Code is in $DEST"
 
