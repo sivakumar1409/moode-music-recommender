@@ -11,7 +11,8 @@ Cheap when nothing changed: the scan takes seconds and the AI model is never loa
 
   python update.py                 # scan, then embed anything missing
   python update.py --dry-run       # scan and report what WOULD be embedded
-  python update.py --force         # ignore the player: run even while music plays, and never stop early
+  python update.py --force         # ignore the player: run even while music plays, and never stop early (asks you to confirm:
+                                   # the music WILL break up; --yes confirms without asking)
 Settings: MUSICREC_LIBRARY, MUSICREC_MODEL (default clap), MUSICREC_DATA, and for the playback check MPD_HOST
 (empty = no check, e.g. on the Mac), MPD_PORT, MPD_PASSWORD, MUSICREC_PLAYING_POLL_SECONDS (5).
 """
@@ -70,18 +71,48 @@ class RunState:
 
 
 def who_started_it(force_flag):
-    """(trigger, force). The control page leaves a request file; a systemd run is the schedule; else the command line."""
-    trigger, force = None, force_flag
+    """(trigger, force, acked). The control page leaves a request file; a systemd run is the schedule; else the command line.
+    'acked': the person was shown the warning for running while music plays and agreed (the page asks before it asks us)."""
+    trigger, force, acked = None, force_flag, False
     try:
         req = json.loads(REQUEST_FILE.read_text())
         REQUEST_FILE.unlink()
         if time.time() - req.get("at", 0) < 120:             # ignore a request left over from long ago
             trigger, force = req.get("trigger", "control page"), force or bool(req.get("force"))
+            acked = bool(req.get("ack"))
     except (OSError, ValueError):
         pass
     if trigger is None:
         trigger = "schedule" if os.environ.get("INVOCATION_ID") else "command line"
-    return trigger, force
+    return trigger, force, acked
+
+
+FORCE_WARNING = """
+  WARNING: running while music plays WILL very likely break the music.
+
+  - Embedding reads whole audio files (WAV and FLAC are huge) over the network from the NAS. Music from the same NAS and
+    network can stutter, drop out or stop for long stretches.
+  - It also uses the CPU the player needs, and the Pi can heat up and slow itself down.
+  - With this option it does NOT stop when a song starts, and a full run takes hours, so the breaks can last that long.
+  - The web pages may feel slow or freeze for moments.
+
+  Better: let the scheduled run do it (it only runs when nothing plays and stops the moment a song starts), or embed on
+  a faster computer and copy the result over ("musicrec merge", see deploy/README.md).
+"""
+
+
+def confirm_force(acked, yes_flag):
+    """True if the run may go ahead ignoring the player. Never silent: a person must have agreed."""
+    if acked or yes_flag:
+        return True
+    print(FORCE_WARNING, file=sys.stderr)
+    if sys.stdin.isatty():
+        try:
+            return input("  Type 'yes' to run anyway: ").strip().lower() == "yes"
+        except EOFError:
+            return False
+    print("  Not running: add --yes to confirm that you accept this.", file=sys.stderr)
+    return False
 
 
 def log(msg):
@@ -183,7 +214,8 @@ def main():
     ap.add_argument("--model", default=os.environ.get("MUSICREC_MODEL", "clap"))
     ap.add_argument("--min-age", type=int, default=600, help="seconds a file must be unchanged before it is read")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--force", action="store_true", help="ignore the player: run even while music plays")
+    ap.add_argument("--force", action="store_true", help="ignore the player: run even while music plays (music WILL break up)")
+    ap.add_argument("--yes", action="store_true", help="confirm --force without being asked")
     args = ap.parse_args()
 
     config.DATA.mkdir(parents=True, exist_ok=True)
@@ -193,7 +225,10 @@ def main():
     except OSError:
         log("another update is still running; skipping this one")
         return 0
-    trigger, force = who_started_it(args.force)
+    trigger, force, acked = who_started_it(args.force)
+    if force and not args.dry_run and not confirm_force(acked, args.yes):
+        log("not started: running while music plays was not confirmed")
+        return 2
     state = RunState(trigger, force)
     log(f"update started by: {trigger}" + (" (ignoring the player)" if force else ""))
     try:

@@ -93,8 +93,13 @@ def main():
 
     print("--force")
     mpd.play(0)
+    reset_markers()
     r = run(env_for(port, 1), "--force")
-    t.check(r.returncode == 0 and (DATA / "stub_finished").exists(), "--force runs even while music plays")
+    t.check(r.returncode == 2 and not (DATA / "stub_finished").exists() and "WILL very likely break the music" in r.stderr,
+            "--force alone is refused with a strong warning (no terminal to ask on)")
+    t.check("not confirmed" in log_text(), "and the refusal is logged")
+    r = run(env_for(port, 1), "--force", "--yes")
+    t.check(r.returncode == 0 and (DATA / "stub_finished").exists(), "--force --yes runs even while music plays")
 
     print("player not reachable / not configured")
     r = run(env_for(1, 1))                                   # nothing listens on port 1
@@ -131,13 +136,17 @@ def main():
     t.check(sched.poll() is not None and not webui.embedder_running() and webui.run_info() is None, "after Stop: nothing runs and the state is cleared")
     t.check(not alive(int((DATA / "stub_child_pid").read_text())), "its helper processes are gone too")
 
-    (DATA / "update.request").write_text(json.dumps({"trigger": "control page", "force": True, "at": time.time()}))
+    (DATA / "update.request").write_text(json.dumps({"trigger": "control page", "force": True, "ack": True, "at": time.time()}))
     mpd.play(0)                                                        # music plays, but the page asked to ignore that
     r = subprocess.run([sys.executable, str(ROOT / "update.py")], env=env_for(port, 1), capture_output=True, text=True,
                        cwd=ROOT, timeout=30)
     t.check(r.returncode == 0 and (DATA / "stub_finished").exists(), "a run started from the page with 'run anyway' ignores the player")
     t.check("started by: control page" in log_text(), "and is recorded as started from the page")
     t.check(not (DATA / "update.request").exists() and webui.run_info() is None, "the request is used up and nothing is left behind")
+
+    ok, msg = webui.start_embedding(True)
+    t.check(not ok and "break the music" in msg and "I understand" in msg, "the page's 'run anyway' is refused without the 'I understand' tick, with the warning")
+    t.check(not (DATA / "update.request").exists(), "and nothing was started or queued")
 
     print(f"\nall {len(t.passed)} checks passed")
 
