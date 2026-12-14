@@ -243,6 +243,10 @@ def helper_info():
 # these three, so the page needs no HTTP round trip to itself and no process lookup.
 UI_DIR = Path(__file__).resolve().parent / "ui"
 _static_cache = {}
+ASSETS = {"/favicon.ico": ("icons/favicon.ico", "image/x-icon"), "/favicon.svg": ("icons/favicon.svg", "image/svg+xml"),
+          "/favicon-32.png": ("icons/favicon-32.png", "image/png"), "/apple-touch-icon.png": ("icons/apple-touch-icon.png", "image/png"),
+          "/icon-192.png": ("icons/icon-192.png", "image/png"), "/icon-512.png": ("icons/icon-512.png", "image/png"),
+          "/maskable-512.png": ("icons/maskable-512.png", "image/png"), "/site.webmanifest": ("site.webmanifest", "application/manifest+json")}
 HOOKS = {"server": server_info, "helper": helper_info, "reload": None, "learning": None, "learning_toggle": None,
          "player": None, "sysmon": None}
 
@@ -353,7 +357,7 @@ def reload_server():
 # ------------------------------------------------------------------------------------------------ page
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Listen Deeper Recommender for moOde</title>
+<title>Deeper moOde · Recommender</title>
 <script>try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
 <style>
 :root{--bg:#F4F1EA;--fg:#121417;--mut:#5F5849;--card:#FBF9F5;--bd:#D9D2C3;--ok:#23706E;--bad:#A8322A;--warn:#7A5529;--brass:#B8864B;--btn:#23706E;--btnfg:#fff;--warnbg:#F6E6E3;color-scheme:light;
@@ -372,17 +376,18 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--brass);outline-
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}label{font-size:13px;color:var(--mut);display:flex;gap:6px;align-items:center}
 .bar{height:8px;background:var(--bd);border-radius:4px;overflow:hidden;margin:6px 0}.bar i{display:block;height:100%;width:0;background:var(--brass);transition:width .5s}
 pre{margin:8px 0 0;background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:8px 10px;font:12px/1.4 var(--mono);max-height:240px;overflow:auto;white-space:pre-wrap;word-break:break-word}
-.lg{display:inline-flex;background:var(--plate);padding:calc(44px*var(--platek));border-radius:22%;flex:none}.lg svg{height:44px;width:33px;display:block}
+.lg{display:inline-flex;background:var(--plate);padding:calc(52.8px*var(--platek));border-radius:22%;flex:none}.lg svg{height:52.8px;width:39.6px;display:block}
 :root{--plate:transparent;--platek:0}@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--plate:#F4F1EA;--platek:.14}}:root[data-theme=dark]{--plate:#F4F1EA;--platek:.14}
 .hd{display:flex;align-items:center;gap:10px;margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--bd)}.hd .lk{display:flex;flex-direction:column}
-.hd .lk b{font:600 20px/1 var(--brand);letter-spacing:.01em}.hd .lk i{font:500 12px/1.2 var(--sans);font-style:normal;color:var(--mut);margin-top:5px}
+.hd .lk b{font:600 22px/1 var(--brand);letter-spacing:.01em}.hd .lk i{font:300 11px/1 var(--brand);font-style:normal;letter-spacing:.08em;color:var(--warn);margin-top:6px}
+.hd .pn{font:600 16px/1.1 var(--brand);padding-left:16px;margin-left:6px;border-left:1px solid var(--bd)}.hd .pn small{display:block;font:500 11px/1.2 var(--sans);color:var(--mut);margin-top:4px}
 footer{margin-top:22px;text-align:center;color:var(--mut);font-size:12px}
 .emb .hd,.emb footer{display:none}.emb main{padding-top:10px}
-@media(max-width:480px){.lg{padding:calc(36px*var(--platek))}.lg svg{height:36px;width:27px}.hd .lk b{font-size:18px}}
+@media(max-width:480px){.lg{padding:calc(44px*var(--platek))}.lg svg{height:44px;width:33px}.hd{flex-wrap:wrap}.hd .pn{flex-basis:100%;border-left:0;padding:0;margin:0}}
 #msg{min-height:20px;font-size:13px;margin:4px 0;color:var(--mut)}
 #fw{border:2px solid var(--bad);background:var(--warnbg);border-radius:8px;padding:10px 12px;margin:8px 0;font-size:.92em;line-height:1.45}
 </style></head><body><main>
-<div class="hd"><span class="lg"><svg viewBox="0 -20 120 160" role="img" aria-label="Listen Deeper"><path d="M40 4 Q60 -5 80 4" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round"/><path d="M30 -6 Q60 -17 90 -6" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round" stroke-opacity="0.55"/><path d="M40 116 Q60 125 80 116" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round"/><path d="M30 126 Q60 137 90 126" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round" stroke-opacity="0.55"/><polygon points="26,18 94,18 64,58 56,58" fill="#121417"/><ellipse cx="60" cy="18" rx="34" ry="7" fill="#121417"/><ellipse cx="60" cy="18" rx="28" ry="4" fill="none" stroke="#F4F1EA" stroke-opacity="0.35" stroke-width="1"/><polygon points="56,62 64,62 94,102 26,102" fill="#B8864B"/><ellipse cx="60" cy="102" rx="34" ry="7" fill="#B8864B"/><rect x="51" y="55" width="18" height="10" rx="2" fill="#7A5529"/><path d="M52 60 Q36 68 22 80" fill="none" stroke="#121417" stroke-width="1.5"/><circle cx="22" cy="80" r="5" fill="#121417"/><path d="M68 60 Q84 54 99 42" fill="none" stroke="#121417" stroke-width="1.5"/><circle cx="99" cy="42" r="5" fill="#121417"/></svg></span><span class="lk"><b>Listen Deeper</b><i>Recommender for moOde · control page</i></span></div>
+<div class="hd"><span class="lg"><svg viewBox="0 -20 120 160" role="img" aria-label="Listen Deeper"><path d="M40 4 Q60 -5 80 4" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round"/><path d="M30 -6 Q60 -17 90 -6" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round" stroke-opacity="0.55"/><path d="M40 116 Q60 125 80 116" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round"/><path d="M30 126 Q60 137 90 126" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round" stroke-opacity="0.55"/><polygon points="26,18 94,18 64,58 56,58" fill="#121417"/><ellipse cx="60" cy="18" rx="34" ry="7" fill="#121417"/><ellipse cx="60" cy="18" rx="28" ry="4" fill="none" stroke="#F4F1EA" stroke-opacity="0.35" stroke-width="1"/><polygon points="56,62 64,62 94,102 26,102" fill="#B8864B"/><ellipse cx="60" cy="102" rx="34" ry="7" fill="#B8864B"/><rect x="51" y="55" width="18" height="10" rx="2" fill="#7A5529"/><path d="M52 60 Q36 68 22 80" fill="none" stroke="#121417" stroke-width="1.5"/><circle cx="22" cy="80" r="5" fill="#121417"/><path d="M68 60 Q84 54 99 42" fill="none" stroke="#121417" stroke-width="1.5"/><circle cx="99" cy="42" r="5" fill="#121417"/></svg></span><span class="lk"><b>Listen Deeper</b><i>by Avis Labs</i></span><span class="pn">Deeper moOde<small>Recommender · control page</small></span></div>
 <div class="sub">Refreshes every 3 seconds · <span id="t"></span></div>
 <div class="card"><h2>Running now</h2><div id="svc"></div></div>
 <div class="card"><h2>Player</h2><div id="player"></div></div>
@@ -524,7 +529,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
-    def _static(self, name):
+    def _static(self, name, ctype="text/html; charset=utf-8"):
         """The page app (ui/<name>): loaded once, then cached by the browser (ETag), gzip when the browser accepts it."""
         f = UI_DIR / name
         try:
@@ -542,10 +547,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("ETag", etag)
             self.end_headers()
             return
-        use_gz = "gzip" in (self.headers.get("Accept-Encoding") or "")
+        use_gz = "gzip" in (self.headers.get("Accept-Encoding") or "") and not ctype.startswith("image/png")
         body = gz if use_gz else raw
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("ETag", etag)
         self.send_header("Cache-Control", "no-cache")           # always checked, but a 304 costs nothing
@@ -618,6 +623,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, sm.snapshot(want))
         if url.path in ("/", "/index.html"):
             return self._static("app.html")
+        if url.path in ASSETS:                                   # icons and the web manifest (Listen Deeper brand kit)
+            name, ctype = ASSETS[url.path]
+            return self._static(name, ctype)
         if url.path == "/status":
             return self._send(200, PAGE, "text/html")
         if url.path == "/api/download":

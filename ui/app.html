@@ -5,12 +5,15 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#F4F1EA" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#121417" media="(prefers-color-scheme: dark)">
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 -20 120 160%22%3E%3Cpath d=%22M40 4 Q60 -5 80 4%22 fill=%22none%22 stroke=%22%23B8864B%22 stroke-width=%223%22 stroke-linecap=%22round%22/%3E%3Cpath d=%22M30 -6 Q60 -17 90 -6%22 fill=%22none%22 stroke=%22%23B8864B%22 stroke-width=%223%22 stroke-linecap=%22round%22 stroke-opacity=%220.55%22/%3E%3Cpath d=%22M40 116 Q60 125 80 116%22 fill=%22none%22 stroke=%22%23B8864B%22 stroke-width=%223%22 stroke-linecap=%22round%22/%3E%3Cpath d=%22M30 126 Q60 137 90 126%22 fill=%22none%22 stroke=%22%23B8864B%22 stroke-width=%223%22 stroke-linecap=%22round%22 stroke-opacity=%220.55%22/%3E%3Cpolygon points=%2226,18 94,18 64,58 56,58%22 fill=%22%23121417%22/%3E%3Cellipse cx=%2260%22 cy=%2218%22 rx=%2234%22 ry=%227%22 fill=%22%23121417%22/%3E%3Cellipse cx=%2260%22 cy=%2218%22 rx=%2228%22 ry=%224%22 fill=%22none%22 stroke=%22%23F4F1EA%22 stroke-opacity=%220.35%22 stroke-width=%221%22/%3E%3Cpolygon points=%2256,62 64,62 94,102 26,102%22 fill=%22%23B8864B%22/%3E%3Cellipse cx=%2260%22 cy=%22102%22 rx=%2234%22 ry=%227%22 fill=%22%23B8864B%22/%3E%3Crect x=%2251%22 y=%2255%22 width=%2218%22 height=%2210%22 rx=%222%22 fill=%22%237A5529%22/%3E%3Cpath d=%22M52 60 Q36 68 22 80%22 fill=%22none%22 stroke=%22%23121417%22 stroke-width=%221.5%22/%3E%3Ccircle cx=%2222%22 cy=%2280%22 r=%225%22 fill=%22%23121417%22/%3E%3Cpath d=%22M68 60 Q84 54 99 42%22 fill=%22none%22 stroke=%22%23121417%22 stroke-width=%221.5%22/%3E%3Ccircle cx=%2299%22 cy=%2242%22 r=%225%22 fill=%22%23121417%22/%3E%3C/svg%3E">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Listen Deeper">
-<title>Listen Deeper Player for moOde</title>
+<meta name="apple-mobile-web-app-title" content="Deeper moOde">
+<title>Deeper moOde · Listen Deeper by Avis Labs</title>
 <script>try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
 <style>
 :root{--bg:#F4F1EA;--panel:#FBF9F5;--panel2:#ECE7DC;--line:#D9D2C3;--text:#121417;--dim:#5F5849;--accent:#23706E;--onaccent:#FFFFFF;--brass:#B8864B;--brasttext:#7A5529;--ok:#23706E;--bad:#A8322A;--warn:#7A5529;--plate:transparent;--platek:0;--toastbg:#121417;--toastfg:#F4F1EA;--scrim:#0006;--r:14px;color-scheme:light;
@@ -32,13 +35,16 @@ input[type=range]{width:100%;accent-color:var(--brass);height:28px;margin:0}
 header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
 /* the app's identity lives in its own band (a different surface, no tab styling), the pages are a separate tab row beneath it */
 .hbar{display:flex;align-items:center;gap:10px;padding:8px 12px;padding-top:max(8px,env(safe-area-inset-top));background:var(--panel);border-bottom:1px solid var(--line)}
-.brand{display:flex;align-items:center;gap:calc(var(--wm)*.5);--wm:20px;color:var(--text);text-decoration:none;white-space:nowrap;min-width:0}
-.lg{--mh:44px;display:inline-flex;background:var(--plate);padding:calc(var(--mh)*var(--platek));border-radius:22%;flex:none}
+.brand{display:flex;align-items:center;gap:calc(var(--wm)*.5);--wm:24px;color:var(--text);text-decoration:none;white-space:nowrap;min-width:0}
+.lg{--mh:57.6px;display:inline-flex;background:var(--plate);padding:calc(var(--mh)*var(--platek));border-radius:22%;flex:none}   /* mark = 2.4 x the wordmark, as in the lockup */
 .lg .mk{height:var(--mh);width:calc(var(--mh)*.75);display:block}
 .lockup{display:flex;flex-direction:column;justify-content:center;min-width:0}
 .wm{font:600 var(--wm,18px)/1 var(--brand);letter-spacing:.01em}
-.desc{font:500 12px/1.2 var(--sans);color:var(--dim);margin-top:5px;letter-spacing:.01em;overflow:hidden;text-overflow:ellipsis}
 .by{font:300 13px/1 var(--brand);letter-spacing:.08em;color:var(--brasttext)}
+.lockup .by{font-size:11px;margin-top:6px}
+/* the app's own name: plain text in the band, clearly not a page (no pill, no underline, never in the tab row) */
+.prodname{font:600 16px/1.1 var(--brand);color:var(--text);white-space:nowrap;padding-left:16px;margin-left:4px;border-left:1px solid var(--line);cursor:default;user-select:none}
+.prodname small{display:block;font:500 11px/1.2 var(--sans);color:var(--dim);margin-top:4px;letter-spacing:.01em}
 nav{display:flex;gap:2px;overflow-x:auto;padding:0 8px}
 nav button{border-radius:0;border:0;border-bottom:3px solid transparent;padding:8px 14px 6px;min-height:42px;background:none;color:var(--dim);white-space:nowrap}
 nav button.on{color:var(--text);border-bottom-color:var(--brass);font-weight:600;background:none}
@@ -46,7 +52,8 @@ nav button.on{color:var(--text);border-bottom-color:var(--brass);font-weight:600
 #chip{margin-left:auto}
 #dot.ok{background:var(--ok)}
 #banner{display:none;background:var(--brass);color:#121417;padding:8px 12px;text-align:center;font-weight:600}
-@media (max-width:480px){nav button{padding:6px 9px;font-size:14px}.brand{--wm:18px}.lg{--mh:36px}.desc{font-size:11px;margin-top:4px}}
+@media (max-width:600px){.lg{--mh:48px}.hbar{flex-wrap:wrap}.prodname{order:5;flex-basis:100%;border-left:0;padding:0;margin:2px 0 0;font-size:14px}.prodname small{display:inline;margin:0 0 0 8px}}
+@media (max-width:480px){nav button{padding:6px 9px;font-size:14px}}
 nav .i{display:none}
 main{max-width:1100px;margin:0 auto;padding:12px 12px 120px}
 .view{display:none}.view.on{display:block}
@@ -164,7 +171,7 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
 }
 /* ---- phones held sideways: little height, so the cover shrinks and the queue sits beside */
 @media (orientation:landscape) and (max-height:520px){
-  .hbar{padding-top:max(4px,env(safe-area-inset-top));padding-bottom:4px}.lg{--mh:32px}.desc{display:none}
+  .hbar{padding-top:max(4px,env(safe-area-inset-top));padding-bottom:4px;flex-wrap:nowrap}.brand{--wm:18px}.lg{--mh:34px}.lockup .by{display:none}.prodname{order:0;flex-basis:auto;border-left:1px solid var(--line);padding-left:12px;margin-left:2px;font-size:14px}.prodname small{display:none}
   #art{width:min(32vh,190px);margin-bottom:6px}
   .transport{margin:2px 0}.transport button{width:44px;height:44px}.transport #bplay{width:54px;height:54px}
   main{padding-bottom:90px}
@@ -193,7 +200,8 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
 </symbol></svg>
 <header>
   <div class="hbar">
-    <a class="brand" href="#player" id="brand" aria-label="Listen Deeper Player for moOde"><span class="lg"><svg class="mk" role="img" aria-label="Listen Deeper"><use href="#mark"/></svg></span><span class="lockup"><span class="wm">Listen Deeper</span><span class="desc">Player for moOde</span></span></a>
+    <a class="brand" href="#player" id="brand" aria-label="Listen Deeper by Avis Labs"><span class="lg"><svg class="mk" role="img" aria-label="Listen Deeper"><use href="#mark"/></svg></span><span class="lockup"><span class="wm">Listen Deeper</span><span class="by">by Avis Labs</span></span></a>
+    <span class="prodname" id="prodname">Deeper moOde<small>Player and recommendations</small></span>
     <button id="chip" title="CPU and temperature of the player computer" hidden>…</button>
     <span id="dot" title="connection to the player"></span>
   </div>
@@ -260,9 +268,9 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
       <span class="lg" style="--mh:64px;margin:4px auto 10px"><svg class="mk" role="img" aria-label="Listen Deeper"><use href="#mark"/></svg></span>
       <div class="wm" style="--wm:24px">Listen Deeper</div>
       <div class="by" style="margin-top:9px">by Avis Labs</div>
-      <div style="margin-top:18px;font-weight:600">Listen Deeper Player for moOde</div>
+      <div style="margin-top:18px;font:600 18px/1.2 var(--brand)">Deeper moOde</div>
       <div class="nodata" style="margin:6px auto 0;max-width:420px;line-height:1.5">Adds recommendations, a live system monitor and a faster player to the moOde audio player. Built to work with moOde; not an official moOde product.</div>
-      <div class="nodata" id="aboutver" style="margin-top:10px">Player for moOde</div>
+      <div class="nodata" id="aboutver" style="margin-top:10px">Deeper moOde</div>
       <div class="seg" id="themeseg" style="margin:14px auto 0;max-width:320px" role="group" aria-label="Appearance"><button data-t="auto">Auto</button><button data-t="light">Light</button><button data-t="dark">Dark</button></div>
     </div>
   </section>
@@ -371,7 +379,7 @@ function applyState(st){
   if(hasVol&&!volDrag){$("vol").value=st.volume;$("vnum").textContent=st.volume;$("vicon").textContent=st.volume==0?"🔇":st.volume<40?"🔈":"🔊"}
   const uri=so?so.uri:null;
   if(uri!==artUri){artUri=uri;setArt(uri);mediaSession(so)}
-  document.title=(so?(playing?"▶ ":"")+so.title+" — "+so.artist:"Listen Deeper Player for moOde");
+  document.title=(so?(playing?"▶ ":"")+so.title+" — "+so.artist:"Deeper moOde · Listen Deeper by Avis Labs");
   if(st.songid!==prevId||(S&&queueLoaded&&queue.length!==st.length))markCurrent();
   tick();
 }
@@ -764,7 +772,7 @@ function renderUpd(){
 async function loadUpd(refresh){
   try{
     const r=await fetch("/api/selfupdate"+(refresh?"?refresh=1":""));UPD.d=await r.json();
-    $("aboutver").textContent="Player for moOde"+(UPD.d.installed?" · version "+sha7(UPD.d.installed.sha):"");
+    $("aboutver").textContent="Deeper moOde"+(UPD.d.installed?" · version "+sha7(UPD.d.installed.sha):"");
     if(UPD.waiting){
       const l=UPD.d.last;
       if(l&&l.started>=UPD.t0-10&&l.ok===true){UPD.waiting=false;toast("Updated. Reloading…");setTimeout(()=>location.reload(),1200)}

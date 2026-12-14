@@ -218,7 +218,7 @@ def main():
     r = hc.getresponse()
     body = r.read()
     etag = r.getheader("ETag")
-    check(r.status == 200 and r.getheader("Content-Encoding") == "gzip" and b"<title>Listen Deeper Player for moOde" in gzip.decompress(body),
+    check(r.status == 200 and r.getheader("Content-Encoding") == "gzip" and b"<title>Deeper moOde" in gzip.decompress(body),
           "the page is served once, compressed")
     hc.request("GET", "/", headers={"If-None-Match": etag})
     r = hc.getresponse()
