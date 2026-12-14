@@ -292,6 +292,7 @@ def main():
         check(not pg.is_visible(".brand .tagline") and 32 <= pg.evaluate("document.querySelector('header .mk').getBoundingClientRect().height") <= 48,
               "phones drop the tagline (wordmark under 24 px) and keep the mark between 32 and 48 px")
         pg.set_viewport_size({"width": 1100, "height": 800})
+        check(pg.is_visible(".prod") and "Deeper" in pg.inner_text(".prod") and "for moOde" in pg.inner_text(".prod"), "wide screens name the app 'Deeper for moOde' next to the lockup")
         check("Avis Labs" in pg.title() and pg.evaluate("document.querySelector('link[rel=icon]').href.startsWith('data:image/svg+xml')"), "tab title and favicon carry the brand")
         check(pg.evaluate("getComputedStyle(document.getElementById('art')).backgroundImage").startswith("url("), "with no cover, the mark is the cover placeholder")
         # both appearances, and the choice sticks
@@ -325,6 +326,7 @@ def main():
         check(pg.evaluate("document.documentElement.dataset.theme") == "dark", "the chosen appearance is remembered after a reload")
         pg.click("[data-v=sys]")
         check("Listen Deeper" in pg.inner_text("#about") and "Avis Labs" in pg.inner_text("#about"), "the About card carries the name and the tagline 'Listen Deeper'")
+        check("Deeper for moOde" in pg.inner_text("#about") and "not an official moOde product" in pg.inner_text("#about"), "and says what the app is: it adds to moOde, and it is not an official moOde product")
         pg.screenshot(path=os.path.join(tempfile.gettempdir(), "brand_dark_sys.png"), full_page=True)
         pg.click("#themeseg [data-t=auto]")
         check(pg.evaluate("document.documentElement.dataset.theme") is None, "Auto goes back to following the device")
