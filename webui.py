@@ -262,13 +262,23 @@ def status():
 
 
 # ------------------------------------------------------------------------------------------------ actions
-def start_embedding(force):
-    """Start THE embedder (there is only one: a run that is already going, scheduled or manual, blocks a new one)."""
+FORCE_WARNING = ("WARNING: running while music plays will very likely break the music. Embedding reads huge audio files over "
+                 "the network from the NAS and uses the CPU the player needs, so playback can stutter, drop out or stop, "
+                 "and the Pi can heat up and slow down. With this option it does not stop when a song starts, and a full "
+                 "run takes hours, so the breaks can last that long. Better: let the scheduled run do it (it only runs "
+                 "when nothing plays), or embed on a faster computer and merge the result.")
+
+
+def start_embedding(force, ack=False):
+    """Start THE embedder (there is only one: a run that is already going, scheduled or manual, blocks a new one).
+    'force' (run while music plays) is only done after the person has seen the warning and ticked the box."""
+    if force and not ack:
+        return False, FORCE_WARNING + " Tick \"I understand\" to go ahead."
     if embedder_running():
         info = run_info() or {}
         return False, f"The embedder is already running (started by {info.get('trigger', 'someone else')}). Only one runs at a time."
     try:                                                   # tells update.py that this run is manual, and whether to force
-        REQUEST_FILE.write_text(json.dumps({"trigger": "control page", "force": force, "at": time.time()}))
+        REQUEST_FILE.write_text(json.dumps({"trigger": "control page", "force": force, "ack": bool(force and ack), "at": time.time()}))
     except OSError:
         pass
     note = " (ignoring the player)" if force else ". It skips itself if music is playing."
@@ -276,7 +286,7 @@ def start_embedding(force):
         rc, _ = run(["sudo", "-n", SYSTEMCTL, "start", "--no-block", UNIT], timeout=15)
         if rc == 0:
             return True, "Started" + note
-    cmd = [sys.executable, "update.py"] + (["--force"] if force else [])
+    cmd = [sys.executable, "update.py"] + (["--force", "--yes"] if force else [])
     p = subprocess.Popen(cmd, cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True)
     threading.Thread(target=p.wait, daemon=True).start()          # collect the exit status, no zombie
@@ -364,6 +374,15 @@ pre{margin:8px 0 0;background:var(--bg);border:1px solid var(--bd);border-radius
  <div class="btns"><button id="go">Start embedding</button><button id="stop" class="sec">Stop embedding</button>
  <button id="reload" class="sec">Reload recommender data</button></div>
  <label><input type="checkbox" id="force"> Run even while music is playing (and don't stop when a song starts)</label>
+ <div id="fw" hidden style="border:2px solid #d33;background:#3a1515;border-radius:8px;padding:10px 12px;margin:8px 0;font-size:.92em;line-height:1.45">
+  <b style="color:#ff8a8a">⚠ The music will very likely break up.</b>
+  <ul style="margin:6px 0 6px 18px;padding:0">
+   <li>Embedding reads whole audio files (WAV and FLAC are huge) over the network from the NAS. Music coming from the same NAS and network can <b>stutter, drop out or stop</b>.</li>
+   <li>It also uses the CPU the player needs. The Pi can heat up and slow itself down, and these pages can freeze for moments.</li>
+   <li>With this option it <b>does not stop when a song starts</b>. A full run takes hours, so the breaks can last that long.</li>
+  </ul>
+  <div style="opacity:.85">Better: leave it to the scheduled run (it only runs when nothing plays and stops the moment a song starts), or embed on a faster computer and merge the result.</div>
+  <label style="display:block;margin-top:8px"><input type="checkbox" id="ack"> I understand that playback will break while this runs</label></div>
  <div id="msg"></div><pre id="log"></pre></div>
 <div class="card"><h2>Learning</h2><div id="learn"></div>
  <div class="btns"><button id="lt" class="sec">Turn learning off</button></div></div>
@@ -424,7 +443,9 @@ async function act(path,body){$('msg').textContent='…';
  try{const r=await fetch(path,{method:'POST',headers:{'X-Requested-With':'musicrec-ui','Content-Type':'application/json'},body:JSON.stringify(body||{})});
   const j=await r.json();$('msg').textContent=j.message||''}catch(e){$('msg').textContent='request failed: '+e}
  setTimeout(refresh,800)}
-$('go').onclick=()=>act('/api/embed/start',{force:$('force').checked});
+function syncForce(){const f=$('force').checked;$('fw').hidden=!f;if(!f)$('ack').checked=false;$('go').disabled=f&&!$('ack').checked;$('go').textContent=f?'Start anyway (music may break up)':'Start embedding'}
+$('force').onchange=$('ack').onchange=syncForce;syncForce();
+$('go').onclick=()=>act('/api/embed/start',{force:$('force').checked,ack:$('ack').checked});
 $('stop').onclick=()=>act('/api/embed/stop');
 $('reload').onclick=()=>act('/api/reload');
 $('dl1').onclick=()=>{location.href='/api/download?what=listening'};$('dl2').onclick=()=>{location.href='/api/download?what=all'};
@@ -501,7 +522,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, json.JSONDecodeError):
             body = {}
         if self.path == "/api/embed/start":
-            ok, msg = start_embedding(bool(body.get("force")))
+            ok, msg = start_embedding(bool(body.get("force")), bool(body.get("ack")))
         elif self.path == "/api/embed/stop":
             ok, msg = stop_embedding()
         elif self.path == "/api/reload":

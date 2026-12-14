@@ -105,7 +105,7 @@ Every 2 hours the timer starts `update.py`, which asks the player (MPD) what it 
   embedded, so only the song in progress is lost, and the next run continues where it stopped.
 - If you listen a lot, the work simply happens in the gaps; `musicrec status` shows how many songs are still waiting.
 - If the player cannot be reached, it counts as "not playing". Without `MPD_HOST` (e.g. on the Mac) there is no check.
-- To run it right now regardless of the player: `musicrec update --force` (it will not stop when music starts).
+- To run it right now regardless of the player: `musicrec update --force` (it will not stop when music starts). **Expect the music to break up**: embedding reads huge files over the network and uses the CPU the player needs. The command shows this warning and asks you to type `yes` (`--yes` skips the question). The control page asks you to tick "I understand" first.
   The log of every run is `data/update.log`.
 
 On the moOde Pi itself, install with `--mpd-host localhost` so the check talks to the local player.
