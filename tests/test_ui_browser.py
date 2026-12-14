@@ -226,6 +226,25 @@ def main():
         check(pg.evaluate(fits) and pg.evaluate("getComputedStyle(document.getElementById('v-player').querySelector('.grid')).gridTemplateColumns.split(' ').length") == 2,
               "a tablet gets two columns")
         pg.set_viewport_size({"width": 1100, "height": 800})
+        # starting from a stop: slow start is shown, an empty queue is explained
+        pg.set_viewport_size({"width": 1100, "height": 800})
+        pg.click("[data-v=player]")
+        pl.command({"cmd": "stop"})
+        pg.wait_for_function("document.getElementById('bplay').textContent.trim()==='\u25b6'")
+        check(pl.queue() != [], "(the queue has songs for the slow-start check)")
+        mpd.delays["play"] = 2.0
+        pg.click("#bplay")
+        pg.wait_for_selector("#bplay .spin", timeout=500)
+        check("Starting" in pg.inner_text("#toast"), "a slow start shows a spinner and 'Starting playback' at once")
+        pg.wait_for_function("document.getElementById('bplay').textContent.trim()==='\u23f8'", timeout=6000)
+        check(not pg.is_visible("#toast") or "Starting" not in pg.inner_text("#toast"), "and it clears when playback begins")
+        mpd.delays["play"] = 0
+        pl.command({"cmd": "stop"})
+        pl.queue_action({"action": "clear"})
+        pg.wait_for_function("document.getElementById('bplay').textContent.trim()==='\u25b6'")
+        pg.click("#bplay")
+        pg.wait_for_function("document.getElementById('toast').innerText.includes('queue is empty')", timeout=1500)
+        check(mpd.state == "stop" and pg.inner_text("#bplay").strip() == "\u25b6", "an empty queue says so and the button stays as it was")
         # system monitor
         pg.set_viewport_size({"width": 1100, "height": 800})
         pg.wait_for_function("!document.getElementById('chip').hidden", timeout=6000)
@@ -235,6 +254,7 @@ def main():
         check(pg.evaluate("location.hash") == "#sys" and "CPU" in pg.inner_text("#sysbody") and "Memory" in pg.inner_text("#sysbody"),
               "the chip opens the System tab with CPU and memory")
         check(pg.locator("#sysbody svg.spark").count() >= 1, "graphs are drawn")
+        check(pg.inner_text("#sysbody").count("Highest, last hour") >= 2, "CPU and memory tiles show the highest reading of the last hour")
         a = pg.inner_text("#sysbody .cores")
         check("Core 1" in a and "Running for" in pg.inner_text("#sysbody"), "per-core bars and details are shown")
         pg.wait_for_timeout(2600)

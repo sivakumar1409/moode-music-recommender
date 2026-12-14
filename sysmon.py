@@ -11,6 +11,7 @@ import subprocess
 import threading
 import time
 
+HOUR = 3600                                 # the "highest in the last hour" window
 HIST = 150                                  # samples kept: 150 x 2 s = 5 minutes
 THROTTLE_NOW = {0: "Under-voltage right now (weak power supply)", 1: "Speed capped right now",
                 2: "Throttled right now", 3: "Temperature limit reached right now"}
@@ -51,6 +52,8 @@ class Sampler:
         self.lock = threading.Lock()
         self.hist = collections.deque(maxlen=HIST)           # (cpu %, memory %, temperature)
         self.latest = {"ok": False, "reason": "no sample yet"}
+        self.buckets = collections.deque()                   # [minute, max cpu, max mem, max temp, first t]: one per minute
+        self.started = None
         self._prev_cpu = None
         self._prev_proc, self._prev_proc_t = {}, 0.0
         self._procs = []
@@ -223,11 +226,35 @@ class Sampler:
             self.latest = snap
             if cpu is not None:
                 self.hist.append((cpu["total"], mem["pct"] if mem else None, temp))
+                self._bucket(now, cpu["total"], mem["pct"] if mem else None, temp)
         return snap
+
+    def _bucket(self, now, cpu, mem, temp):
+        """Keep the highest reading of every minute, so 'the last hour' costs 60 numbers, not 1800."""
+        if self.started is None:
+            self.started = now
+        minute = int(now // 60)
+        mx = lambda a, b: b if a is None else a if b is None else max(a, b)
+        if self.buckets and self.buckets[-1][0] == minute:
+            b = self.buckets[-1]
+            b[1], b[2], b[3] = mx(b[1], cpu), mx(b[2], mem), mx(b[3], temp)
+        else:
+            self.buckets.append([minute, cpu, mem, temp])
+        while self.buckets and self.buckets[0][0] < minute - HOUR // 60 + 1:
+            self.buckets.popleft()
+
+    def _max_hour(self):
+        if not self.buckets:
+            return None
+        vals = lambda i: [b[i] for b in self.buckets if b[i] is not None]
+        m = lambda i: max(vals(i)) if vals(i) else None
+        return {"cpu": m(1), "mem": m(2), "temp": m(3),
+                "span_s": int(min(HOUR, self.buckets[-1][0] * 60 + 60 - self.started))}      # how much of the hour we have seen
 
     def snapshot(self, history=True):
         with self.lock:
             out = dict(self.latest)
+            out["max_1h"] = self._max_hour()
             if history:
                 out["hist"] = {"step": self.interval, "cpu": [h[0] for h in self.hist],
                                "mem": [h[1] for h in self.hist], "temp": [h[2] for h in self.hist]}

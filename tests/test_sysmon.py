@@ -63,6 +63,17 @@ check(procs and procs[0]["name"] == "Embedding songs (embed.py)", f"the busiest 
 check(procs[0]["mem_mb"] == 100.0, "and its memory use is shown")
 h = s.snapshot()["hist"]
 check(len(h["cpu"]) >= 3 and h["temp"][-1] == 52.3, "the last minutes are kept for the graph")
+mx = s.snapshot(False)["max_1h"]
+check(mx["cpu"] >= 25.0 and mx["mem"] == 75.0 and mx["temp"] == 52.3, f"the highest CPU, memory and temperature seen are kept: {mx}")
+# an old peak drops out after an hour, a recent one stays
+h = sysmon.Sampler(proc=str(proc), sys_root=str(sy), data_dir=str(tmp), vcgencmd=None)
+base = 1_000_000.0
+h._bucket(base, 90.0, 80.0, 70.0)
+h._bucket(base + 1800, 40.0, 50.0, 55.0)
+m = h._max_hour(); check(m["cpu"] == 90.0 and m["mem"] == 80.0, "a peak from 30 minutes ago still counts")
+h._bucket(base + 3700, 10.0, 20.0, None)
+m = h._max_hour(); check(m["cpu"] == 40.0 and m["mem"] == 50.0 and m["temp"] == 55.0, f"a peak older than an hour drops out: {m}")
+check(len(h.buckets) <= 61, "only about 60 numbers are kept")
 # no sensor: falls back to vcgencmd; nothing at all: None, never an error
 (sy / "class/thermal/thermal_zone0/temp").unlink()
 check(s.sample()["temp_c"] == 61.0, "no sensor file: the Pi firmware tool is used")

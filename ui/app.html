@@ -43,6 +43,7 @@ main{max-width:1100px;margin:0 auto;padding:12px 12px 120px}
 #art.loading{background:linear-gradient(100deg,var(--panel2) 30%,var(--line) 50%,var(--panel2) 70%) 0 0/200% 100%;animation:shim 1.1s linear infinite}
 @keyframes shim{to{background-position:-200% 0}}
 .busy{opacity:.5;transition:opacity .15s}
+.transport .spin,#mini .spin{margin:0;width:22px;height:22px;border-width:3px}
 .title{font-size:20px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sub{color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .times{display:flex;justify-content:space-between;color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums}
@@ -249,7 +250,27 @@ function optimistic(c){
   if(c==="toggle"||c==="play"||c==="pause"){const p=c==="toggle"?S.state!=="play":c==="play";$("bplay").textContent=$("mplay").textContent=p?"⏸":"▶"}
   else if(c==="next"||c==="prev"||c==="playid")busy(true);
 }
-const cmd=(c,x)=>{optimistic(c);return api("cmd",Object.assign({cmd:c},x||{})).catch(()=>{busy(false);if(S)applyState(S)})};
+/* Starting from a stop can take seconds (the DAC wakes up, the NAS opens the file): say so, never look dead */
+let startT=0;
+function startingUI(on){
+  clearTimeout(startT);
+  for(const id of["bplay","mplay"]){$(id).classList.toggle("wait",on);if(on)$(id).innerHTML='<span class="spin"></span>'}
+  $("ttl").classList.toggle("busy",on);
+  if(on){toast("Starting playback…",false,true);startT=setTimeout(()=>resync(true),10000)}
+}
+function resync(late){
+  return api("state",undefined,true).then(st=>{
+    if(late&&st.state!=="play"&&st.state!=="pause"){toast("Playback did not start. Check the output and that the music drive is online.",true)}
+    startingUI(false);applyState(st);
+  }).catch(()=>{startingUI(false);if(S)applyState(S)});
+}
+const cmd=(c,x)=>{
+  const starting=(c==="toggle"||c==="play")&&S&&S.state==="stop";
+  if(starting&&S.length===0){toast("The queue is empty. Add songs from the Library, or play an album.",true);return Promise.resolve()}
+  if(starting)startingUI(true);else optimistic(c);
+  return api("cmd",Object.assign({cmd:c},x||{})).then(()=>{if(starting||c==="toggle"||c==="play"||c==="pause"){if(starting)hideToast();return resync(false)}})
+    .catch(()=>{busy(false);startingUI(false);if(S)applyState(S)});
+};
 const WORK={add:"Adding…",addplay:"Starting…",replace:"Loading…",playnext:"Adding…",remove:"Removing…",clear:"Clearing…",shuffle:"Shuffling…",move:"Moving…"};
 const qact=(a,x,msg)=>{toast(WORK[a]||"Working…",false,true);return api("queue",Object.assign({action:a},x||{})).then(r=>{if(msg)toast(msg);else hideToast();return r}).catch(()=>{})};
 
@@ -284,7 +305,8 @@ function applyState(st){
   $("tdu").textContent=fmt(st.duration);
   $("tfmt").textContent=[st.audio?st.audio.replace(/:/g," / "):"",st.bitrate?st.bitrate+" kbps":""].filter(Boolean).join("  ");
   const playing=st.state==="play";
-  $("bplay").textContent=playing?"⏸":"▶";$("mplay").textContent=playing?"⏸":"▶";
+  if(playing&&$("bplay").classList.contains("wait")){clearTimeout(startT);$("bplay").classList.remove("wait");$("mplay").classList.remove("wait");$("ttl").classList.remove("busy");hideToast()}
+  if(!$("bplay").classList.contains("wait")){$("bplay").textContent=playing?"⏸":"▶";$("mplay").textContent=playing?"⏸":"▶"}
   $("mt").textContent=so?so.title:"";$("ma").textContent=so?so.artist:"";
   $("mini").classList.toggle("show",!!so&&curView!=="player");
   for(const m of["random","repeat","single","consume"])$("m"+m).classList.toggle("on",!!st[m]);
@@ -595,6 +617,7 @@ function spark(vals,max,color){
   const line=pts.map(q=>q[0].toFixed(1)+","+q[1].toFixed(1)).join(" ");
   return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img"><polygon points="0,${H} ${line} ${pts[pts.length-1][0]},${H}" fill="${color}" opacity=".15"/><polyline points="${line}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
 }
+const mx1=(v,u,d)=>v==null?"":`<div class="kv" title="${d&&d.max_1h?Math.round(d.max_1h.span_s/60)+' min of data':''}"><span>Highest, last hour</span><span>${u(v)}</span></div>`;
 const upfmt=s=>{if(s==null)return"–";const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?`${d}d ${h}h`:h?`${h}h ${m}m`:`${m}m`};
 function renderChip(d){
   const c=$("chip");if(!d||!d.ok){c.hidden=true;return}
@@ -609,10 +632,11 @@ function renderSys(d){
   const c=d.cpu,m=d.mem,h=d.hist||{},t=d.temp_c;
   let o='<div class="cards">';
   o+=`<div class="card"><div class="lbl">CPU</div>${c?`<div class="big ${tone(c.total,70,90)}">${Math.round(c.total)}<small>%</small></div>${spark(h.cpu,100,"var(--accent)")}
-    <div class="cores">${c.cores.map((x,i)=>`<div class="core">Core ${i+1} · ${Math.round(x)}%<i><b style="width:${x}%"></b></i></div>`).join("")}</div>`:'<div class="nodata">Measuring…</div>'}</div>`;
+    ${mx1(d.max_1h&&d.max_1h.cpu,v=>Math.round(v)+"%",d)}<div class="cores">${c.cores.map((x,i)=>`<div class="core">Core ${i+1} · ${Math.round(x)}%<i><b style="width:${x}%"></b></i></div>`).join("")}</div>`:'<div class="nodata">Measuring…</div>'}</div>`;
   o+=`<div class="card"><div class="lbl">Memory</div>${m?`<div class="big ${tone(m.pct,80,92)}">${Math.round(m.pct)}<small>% · ${m.used_mb} of ${m.total_mb} MB</small></div>${spark(h.mem,100,"var(--ok)")}
+    ${mx1(d.max_1h&&d.max_1h.mem,v=>Math.round(v)+"% · "+Math.round(v*m.total_mb/100)+" MB",d)}
     ${m.swap_total_mb?`<div class="kv"><span>Swap in use</span><span>${m.swap_used_mb} of ${m.swap_total_mb} MB</span></div>`:""}`:'<div class="nodata">Not available</div>'}</div>`;
-  o+=`<div class="card"><div class="lbl">Temperature</div>${t!=null?`<div class="big ${tone(t,65,75)}">${t.toFixed(1)}<small>°C${t>=75?" · too hot, it will slow down":t>=65?" · warm":""}</small></div>${spark(h.temp,85,t>=75?"var(--bad)":t>=65?"var(--warn)":"var(--ok)")}`:'<div class="nodata">No temperature sensor found</div>'}`;
+  o+=`<div class="card"><div class="lbl">Temperature</div>${t!=null?`<div class="big ${tone(t,65,75)}">${t.toFixed(1)}<small>°C${t>=75?" · too hot, it will slow down":t>=65?" · warm":""}</small></div>${spark(h.temp,85,t>=75?"var(--bad)":t>=65?"var(--warn)":"var(--ok)")}${mx1(d.max_1h&&d.max_1h.temp,v=>v.toFixed(1)+" °C",d)}`:'<div class="nodata">No temperature sensor found</div>'}`;
   const th=d.throttled;
   if(th){for(const x of th.now)o+=`<div class="flag">⚠ ${esc(x)}</div>`;for(const x of th.since_boot)o+=`<div class="flag old">${esc(x)}</div>`}
   o+='</div>';
