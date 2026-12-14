@@ -272,6 +272,55 @@ def main():
         pg.click("[data-v=player]")
         # the player goes away and comes back
         pg.screenshot(path=os.path.join(tempfile.gettempdir(), "player_mobile.png"))
+        # Avis Labs brand
+        pg.set_viewport_size({"width": 1100, "height": 800})
+        pg.click("[data-v=player]")
+        sym = pg.evaluate("document.getElementById('mark').innerHTML")
+        for frag in ('points="26,18 94,18 64,58 56,58" fill="#121417"', 'points="56,62 64,62 94,102 26,102" fill="#B8864B"',
+                     'M40 4 Q60 -5 80 4', 'M30 126 Q60 137 90 126', 'cx="99" cy="42" r="5"', 'cx="22" cy="80" r="5"', 'fill="#7A5529"',
+                     'stroke-opacity="0.55"'):
+            check(frag in sym, "the logo is the exact Avis Labs damaru: " + frag[:28])
+        check(pg.get_attribute("#mark", "viewBox") == "0 -20 120 160", "with the brand's viewBox")
+        check(pg.inner_text(".wm").strip() == "Avis Labs" and pg.evaluate("getComputedStyle(document.querySelector('.wm')).fontWeight") == "600",
+              "the header has the 'Avis Labs' wordmark (weight 600, no tagline)")
+        lg = pg.evaluate("(()=>{const r=document.querySelector('header .mk').getBoundingClientRect();return [r.width,r.height]})()")
+        check(abs(lg[0] / lg[1] - 0.75) < 0.02 and 32 <= lg[1] <= 48, f"the mark keeps its 3:4 shape and a 32-48 px header size: {lg}")
+        check("Avis Labs" in pg.title() and pg.evaluate("document.querySelector('link[rel=icon]').href.startsWith('data:image/svg+xml')"), "tab title and favicon carry the brand")
+        check(pg.evaluate("getComputedStyle(document.getElementById('art')).backgroundImage").startswith("url("), "with no cover, the mark is the cover placeholder")
+        # both appearances, and the choice sticks
+        pg.click("[data-v=sys]")
+        pg.click("#themeseg [data-t=dark]")
+        check(pg.evaluate("document.documentElement.dataset.theme") == "dark" and pg.evaluate("getComputedStyle(document.body).backgroundColor") == "rgb(18, 20, 23)",
+              "dark: brand black background")
+        check(pg.evaluate("getComputedStyle(document.querySelector('header .lg')).backgroundColor") == "rgb(244, 241, 234)",
+              "dark: the mark sits on the warm-paper plate")
+        pg.click("#themeseg [data-t=light]")
+        check(pg.evaluate("getComputedStyle(document.body).backgroundColor") == "rgb(244, 241, 234)", "light: warm paper background")
+        check(pg.evaluate("getComputedStyle(document.querySelector('header .lg')).backgroundColor") == "rgba(0, 0, 0, 0)", "light: no plate needed")
+        def lum(c):
+            v = [x / 255 for x in c]
+            v = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in v]
+            return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+        def ratio(a, b):
+            la, lb = sorted([lum(a), lum(b)], reverse=True)
+            return (la + 0.05) / (lb + 0.05)
+        for theme in ("light", "dark"):
+            pg.click(f"#themeseg [data-t={theme}]")
+            pairs = pg.evaluate("""(()=>{const g=n=>{const d=document.createElement('i');d.style.color='var(--'+n+')';document.body.appendChild(d);const c=getComputedStyle(d).color;d.remove();return c.match(/\\d+/g).slice(0,3).map(Number)};
+              return {text:g('text'),dim:g('dim'),bg:g('bg'),panel2:g('panel2'),accent:g('accent'),onaccent:g('onaccent'),brasttext:g('brasttext'),bad:g('bad')}})()""")
+            for name, fg, bgk, need in (("text", "text", "bg", 4.5), ("secondary text", "dim", "bg", 4.5), ("secondary text on panels", "dim", "panel2", 4.5),
+                                     ("button text", "onaccent", "accent", 4.5), ("brass text", "brasttext", "bg", 4.5), ("error", "bad", "bg", 4.5)):
+                r = ratio(pairs[fg], pairs[bgk])
+                check(r >= need, f"{theme}: {name} contrast {r:.1f}:1 (needs {need})")
+        pg.click("#themeseg [data-t=dark]")
+        pg.reload()
+        pg.wait_for_selector("#dot.ok")
+        check(pg.evaluate("document.documentElement.dataset.theme") == "dark", "the chosen appearance is remembered after a reload")
+        pg.click("[data-v=sys]")
+        check("Listen Deeper" in pg.inner_text("#about") and "Avis Labs" in pg.inner_text("#about"), "the About card carries the name and the tagline 'Listen Deeper'")
+        pg.screenshot(path=os.path.join(tempfile.gettempdir(), "brand_dark_sys.png"), full_page=True)
+        pg.click("#themeseg [data-t=auto]")
+        check(pg.evaluate("document.documentElement.dataset.theme") is None, "Auto goes back to following the device")
         # software update card
         vf = Path(tempfile.mkdtemp(prefix="ver-")) / "VERSION"
         su.VERSION_FILE = vf

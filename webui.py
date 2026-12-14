@@ -353,25 +353,32 @@ def reload_server():
 # ------------------------------------------------------------------------------------------------ page
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Music recommender</title>
+<title>Avis Labs · Recommender</title>
+<script>try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
 <style>
-:root{--bg:#fff;--fg:#1c1c1e;--mut:#6b6b70;--card:#f4f4f6;--bd:#dcdce0;--ok:#1a7f37;--bad:#c62828;--warn:#b26a00;--btn:#1c1c1e;--btnfg:#fff}
-@media(prefers-color-scheme:dark){:root{--bg:#161618;--fg:#ececf0;--mut:#9a9aa2;--card:#222226;--bd:#38383e;--ok:#4cc26a;--bad:#ff6b6b;--warn:#f0a63a;--btn:#ececf0;--btnfg:#161618}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif}
-main{max-width:760px;margin:0 auto;padding:18px 14px 40px}h1{font-size:19px;margin:0 0 2px}.sub{color:var(--mut);font-size:13px;margin-bottom:14px}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px 14px;margin-bottom:12px}
-.card h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:0 0 8px;font-weight:600}
-.row{display:flex;justify-content:space-between;gap:12px;padding:3px 0}.row span:last-child{text-align:right}
-.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;background:var(--mut)}.ok{background:var(--ok)}.bad{background:var(--bad)}.warn{background:var(--warn)}
-.mut{color:var(--mut)}button{font:inherit;border:0;border-radius:8px;padding:8px 14px;background:var(--btn);color:var(--btnfg);cursor:pointer}
+:root{--bg:#F4F1EA;--fg:#121417;--mut:#5F5849;--card:#FBF9F5;--bd:#D9D2C3;--ok:#23706E;--bad:#A8322A;--warn:#7A5529;--brass:#B8864B;--btn:#23706E;--btnfg:#fff;--warnbg:#F6E6E3;color-scheme:light;
+ --sans:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--brand:Manrope,Inter,system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#121417;--fg:#F4F1EA;--mut:#A39B8B;--card:#1A1D21;--bd:#30353B;--ok:#4CC3A0;--bad:#FF8A80;--warn:#D9B27E;--brass:#D9B27E;--btn:#3FA9A6;--btnfg:#0E1114;--warnbg:#3a1f1d;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#121417;--fg:#F4F1EA;--mut:#A39B8B;--card:#1A1D21;--bd:#30353B;--ok:#4CC3A0;--bad:#FF8A80;--warn:#D9B27E;--brass:#D9B27E;--btn:#3FA9A6;--btnfg:#0E1114;--warnbg:#3a1f1d;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 var(--sans)}
+main{max-width:760px;margin:0 auto;padding:18px 14px 40px}h1{font:600 20px/1.2 var(--brand);letter-spacing:.01em;margin:0 0 2px}.sub{color:var(--mut);font-size:13px;margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px 14px;margin-bottom:12px}
+.card h2{font:600 12px/1.2 var(--brand);letter-spacing:.08em;text-transform:uppercase;color:var(--warn);margin:0 0 8px}
+.row{display:flex;justify-content:space-between;gap:12px;padding:3px 0}.row span:last-child{text-align:right;font-family:var(--mono);font-size:13px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;background:var(--mut)}.ok{background:var(--ok)}.bad{background:var(--bad)}.warn{background:var(--brass)}
+.mut{color:var(--mut)}button{font:inherit;border:0;border-radius:10px;padding:8px 14px;background:var(--btn);color:var(--btnfg);cursor:pointer}
 button.sec{background:transparent;color:var(--fg);border:1px solid var(--bd)}button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible{outline:2px solid var(--brass);outline-offset:2px}
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}label{font-size:13px;color:var(--mut);display:flex;gap:6px;align-items:center}
-
-.bar{height:8px;background:var(--bd);border-radius:4px;overflow:hidden;margin:6px 0}.bar i{display:block;height:100%;width:0;background:var(--ok);transition:width .5s}
-pre{margin:8px 0 0;background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:8px 10px;font:12px/1.4 ui-monospace,Menlo,monospace;max-height:240px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.bar{height:8px;background:var(--bd);border-radius:4px;overflow:hidden;margin:6px 0}.bar i{display:block;height:100%;width:0;background:var(--brass);transition:width .5s}
+pre{margin:8px 0 0;background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:8px 10px;font:12px/1.4 var(--mono);max-height:240px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.lg{display:inline-flex;background:var(--plate,transparent);padding:var(--platepad,0);border-radius:22%}.lg svg{height:30px;width:22.5px;display:block}
+:root{--plate:transparent;--platepad:0px}@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--plate:#F4F1EA;--platepad:4px}}:root[data-theme=dark]{--plate:#F4F1EA;--platepad:4px}
+.hd{display:flex;align-items:center;gap:10px;margin-bottom:2px}
 #msg{min-height:20px;font-size:13px;margin:4px 0;color:var(--mut)}
+#fw{border:2px solid var(--bad);background:var(--warnbg);border-radius:8px;padding:10px 12px;margin:8px 0;font-size:.92em;line-height:1.45}
 </style></head><body><main>
-<h1>Music recommender</h1><div class="sub">Control page · refreshes every 3 seconds · <span id="t"></span></div>
+<div class="hd"><span class="lg"><svg viewBox="0 -20 120 160" role="img" aria-label="Avis Labs"><path d="M40 4 Q60 -5 80 4" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round"/><path d="M30 -6 Q60 -17 90 -6" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round" stroke-opacity="0.55"/><path d="M40 116 Q60 125 80 116" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round"/><path d="M30 126 Q60 137 90 126" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round" stroke-opacity="0.55"/><polygon points="26,18 94,18 64,58 56,58" fill="#121417"/><ellipse cx="60" cy="18" rx="34" ry="7" fill="#121417"/><ellipse cx="60" cy="18" rx="28" ry="4" fill="none" stroke="#F4F1EA" stroke-opacity="0.35" stroke-width="1"/><polygon points="56,62 64,62 94,102 26,102" fill="#B8864B"/><ellipse cx="60" cy="102" rx="34" ry="7" fill="#B8864B"/><rect x="51" y="55" width="18" height="10" rx="2" fill="#7A5529"/><path d="M52 60 Q36 68 22 80" fill="none" stroke="#121417" stroke-width="1.5"/><circle cx="22" cy="80" r="5" fill="#121417"/><path d="M68 60 Q84 54 99 42" fill="none" stroke="#121417" stroke-width="1.5"/><circle cx="99" cy="42" r="5" fill="#121417"/></svg></span><h1>Avis Labs · Recommender</h1></div><div class="sub">Control page · refreshes every 3 seconds · <span id="t"></span></div>
 <div class="card"><h2>Running now</h2><div id="svc"></div></div>
 <div class="card"><h2>Player</h2><div id="player"></div></div>
 <div class="card"><h2>Library</h2><div id="lib"></div></div>
@@ -383,8 +390,8 @@ pre{margin:8px 0 0;background:var(--bg);border:1px solid var(--bd);border-radius
  <div class="btns"><button id="go">Start embedding</button><button id="stop" class="sec">Stop embedding</button>
  <button id="reload" class="sec">Reload recommender data</button></div>
  <label><input type="checkbox" id="force"> Run even while music is playing (and don't stop when a song starts)</label>
- <div id="fw" hidden style="border:2px solid #d33;background:#3a1515;border-radius:8px;padding:10px 12px;margin:8px 0;font-size:.92em;line-height:1.45">
-  <b style="color:#ff8a8a">⚠ The music will very likely break up.</b>
+ <div id="fw" hidden>
+  <b style="color:var(--bad)">⚠ The music will very likely break up.</b>
   <ul style="margin:6px 0 6px 18px;padding:0">
    <li>Embedding reads whole audio files (WAV and FLAC are huge) over the network from the NAS. Music coming from the same NAS and network can <b>stutter, drop out or stop</b>.</li>
    <li>It also uses the CPU the player needs. The Pi can heat up and slow itself down, and these pages can freeze for moments.</li>
