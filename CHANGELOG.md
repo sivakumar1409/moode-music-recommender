@@ -5,6 +5,15 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+First numbered release of Deeper moOde (Listen Deeper by Avis Labs).
+
+- Next-song recommendations from your own library (CLAP audio embeddings), learning from what you play and skip.
+- Player page for moOde: queue, library and playlists, album art, responsive layout.
+- System tab: CPU, memory and temperature, highest use in the last hour, what is running.
+- Several drives (NAS, USB), data backup and restore, merging embeddings made on another computer.
+- Warning before the embedder runs while music plays (it can make playback break up).
+- "Update now" in the System tab installs the newest release, with automatic rollback.
+- Listen Deeper by Avis Labs look: light and dark themes.
 - The player page also opens at `http://deeper.local/` (no port number). The installer adds a separate web-server rule next to
   moOde's (moOde's own site is not changed) and announces the name on the network. Choose another name with `--alias NAME`,
   or skip it with `--no-alias`. `musicrec check` tests it. The page is still at port 8780 as before.
@@ -15,15 +24,3 @@ major = changes that need action from you (for example a change of data format).
 - Auto-recommend switch: turn the recommender's queue filling on or off.
 - Library search rebuilt: one search box (press / anywhere), filters with counts, top result with Play all and Start radio,
   songs table and album tiles. Single and consume moved to "Play options".
-
-## 1.0.0
-
-First numbered release of Deeper moOde (Listen Deeper by Avis Labs).
-
-- Next-song recommendations from your own library (CLAP audio embeddings), learning from what you play and skip.
-- Player page for moOde: queue, library and playlists, album art, responsive layout.
-- System tab: CPU, memory and temperature, highest use in the last hour, what is running.
-- Several drives (NAS, USB), data backup and restore, merging embeddings made on another computer.
-- Warning before the embedder runs while music plays (it can make playback break up).
-- "Update now" in the System tab installs the newest release, with automatic rollback.
-- Listen Deeper by Avis Labs look: light and dark themes.

@@ -31,7 +31,9 @@ case "$BUMP" in
   major) NEW="$((MA+1)).0.0" ;;
   *) echo "$BUMP" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "give patch, minor, major or a number like 1.4.0" >&2; exit 1; }; NEW="$BUMP" ;;
 esac
-python3 versioning.py cmp "$NEW" "$CUR" | grep -qx 1 || { echo "$NEW is not newer than $CUR" >&2; exit 1; }
+# the number in VERSION may be released as it is when it has no tag yet (the first release); otherwise it must be newer
+if [ "$NEW" = "$CUR" ] && ! git rev-parse -q --verify "refs/tags/v$NEW" >/dev/null; then :
+else python3 versioning.py cmp "$NEW" "$CUR" | grep -qx 1 || { echo "$NEW is not newer than $CUR" >&2; exit 1; }; fi
 
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 [ "$BRANCH" = main ] || [ "$ANYBRANCH" = 1 ] || { echo "Releases are made from main (you are on $BRANCH). Merge first, or use --allow-branch." >&2; exit 1; }

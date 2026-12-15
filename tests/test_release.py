@@ -64,7 +64,10 @@ def main():
     check(p.returncode != 0 and "nothing under" in p.stderr and (r / "VERSION").read_text().strip() == "1.0.0", "an empty changelog entry is refused, nothing changes")
     r = repo()
     p = rel(r, "1.0.0")
-    check(p.returncode != 0 and "not newer" in p.stderr, "a number that is not newer is refused")
+    check(p.returncode == 0 and (r / "VERSION").read_text().strip() == "1.0.0" and "v1.0.0" in sh("git", "tag", cwd=r).stdout,
+          "the number already in VERSION can be released when it has no tag yet (the first release)")
+    p = rel(r, "1.0.0")
+    check(p.returncode != 0 and "not newer" in p.stderr, "a number that is not newer (or already tagged) is refused")
     r = repo()
     p = rel(r, "banana")
     check(p.returncode != 0 and (r / "VERSION").read_text().strip() == "1.0.0", "so is a bump that is not patch, minor, major or a number")
