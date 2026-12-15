@@ -122,15 +122,17 @@ class Diag:
         self._drain()
         self._close()
 
-    def emit(self, kind, **kw):
+    def emit(self, kind, /, **kw):
+        """Write one line. It never raises: a diagnostic must not be able to break what it watches."""
         if not self.on:
             return
-        now = time.time()
-        rec = {"t": _stamp(now), "k": kind}
-        rec.update({k: v for k, v in kw.items() if v is not None})
         try:
+            rec = {"t": _stamp(time.time()), "k": kind}
+            for k, v in kw.items():
+                if v is not None:
+                    rec[k + "_" if k in ("t", "k") else k] = v        # a field called t or k must not replace the time or the kind
             self.q.put(json.dumps(rec, separators=(",", ":"), default=str))
-        except (TypeError, ValueError):
+        except Exception:
             return
 
     def _path(self, day):
@@ -202,17 +204,26 @@ class Diag:
     def begin(self, method, path, long=False):
         if not self.on:
             return None
-        base = path.split("?")[0]
-        with self.lock:
-            self.seq += 1
-            tok = self.seq
-            n = len(self.inflight)
-            self.inflight[tok] = (time.monotonic(), method, base, long)
-        return tok, n, time.monotonic()
+        try:
+            base = path.split("?")[0]
+            with self.lock:
+                self.seq += 1
+                tok = self.seq
+                n = len(self.inflight)
+                self.inflight[tok] = (time.monotonic(), method, base, long)
+            return tok, n, time.monotonic()
+        except Exception:
+            return None
 
     def finish(self, dg, method, path, status, size):
         if not dg:
             return
+        try:
+            self._finish(dg, method, path, status, size)
+        except Exception:                                  # never let the timing break a request
+            pass
+
+    def _finish(self, dg, method, path, status, size):
         tok, n, t0 = dg
         with self.lock:
             self.inflight.pop(tok, None)

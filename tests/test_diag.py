@@ -104,11 +104,20 @@ def main():
     d.start(folder=folder, proc=str(proc), metrics_every=0.3, version="9.9.9")
     check(d.on and folder.is_dir(), "starting creates the log folder")
     d.emit("ev", type="play_start", song="A.flac")
+    d.emit("ev", type="queue_add", kind="recommender", t="clash", k="clash2", bad=object())      # fields named like the call's own
+    loop = []
+    loop.append(loop)
+    d.emit("unwritable", loop=loop)                                                                # something that cannot be written
     recs = flushed(d, folder)
     names = [r["k"] for r in recs]
     check("start" in names and recs[0]["version"] == "9.9.9", "the first line says the program started, with its version")
     check(all(len(r["t"]) == 23 and r["t"][4] == "-" for r in recs), "every line has a local date and time to the millisecond")
     check(any(r["k"] == "ev" and r["type"] == "play_start" for r in recs), "events are written as they happen")
+    ev = [r for r in recs if r["k"] == "ev" and r.get("type") == "queue_add"]
+    check(len(ev) == 1 and ev[0]["kind"] == "recommender" and ev[0]["t_"] == "clash" and ev[0]["k_"] == "clash2" and len(ev[0]["t"]) == 23,
+          "an event with fields called kind, t or k is written (and never raises)")
+    check(not any(r["k"] == "unwritable" for r in recs) and any(r["k"] == "start" for r in recs),
+          "...and a line that cannot be written is skipped, the others still are")
 
     print("the machine")
     sysr = [r for r in recs if r["k"] == "sys"]

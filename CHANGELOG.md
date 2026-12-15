@@ -5,6 +5,9 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+- Fixed (1.0.3 slip): the timing log's call clashed with an event field called `kind`, so "More like this" failed with "bad request".
+  The log call can no longer raise, and the whole listening simulation now runs with the log switched on.
+
 ## 1.0.3 - 2026-12-15
 
 - Temporary diagnostics: a timestamped log, `data/logs/diag-YYYY-MM-DD.log` (one JSON line per entry, 3 days kept), to find what
