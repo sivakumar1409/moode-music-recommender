@@ -33,6 +33,7 @@ from collections import OrderedDict
 
 from mpd import CommandError, ConnectionError as MPDConnectionError, MPDClient
 
+import covers
 import diag
 
 log = logging.getLogger("musicrec.player")
@@ -50,7 +51,7 @@ PLACEHOLDER = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-60 -50 240 24
                b'<circle cx="22" cy="80" r="5" fill="#121417"/><path d="M68 60 Q84 54 99 42" fill="none" stroke="#121417" stroke-width="1.5"/>'
                b'<circle cx="99" cy="42" r="5" fill="#121417"/></svg>')
 MAX_LIST = 3000                  # rows sent for one folder / search / playlist
-ART_CACHE = 80                   # cover pictures kept in memory
+ART_CACHE = 200                  # cover pictures kept in memory
 
 
 class PlayerError(Exception):
@@ -484,7 +485,18 @@ class Player:
                     diag.emit("art", src="cache", ms=0, key=key[-80:], found=False)
                     return None
         src, data = "none", None
-        for name in ("albumart", "readpicture"):
+        # 1. a cover.jpg beside the songs (MPD: quick); 2. the picture inside the file, read here (a few KB, see covers.py);
+        # 3. MPD's readpicture only when the file cannot be reached from here and is not a WAV or AIFF (it reads the whole file)
+        path = covers.music_path(uri) if covers.available() else None
+        for name in ("albumart", "file", "readpicture"):
+            if name == "file":
+                got = covers.embedded(path) if path else None
+                if got:
+                    data, src = got, "file"
+                    break
+                continue
+            if name == "readpicture" and (path or os.path.splitext(uri)[1].lower() in (".wav", ".aif", ".aiff")):
+                continue
             try:
                 r = self._do_art(lambda c: getattr(c, name)(uri))
                 if r and r.get("binary"):
