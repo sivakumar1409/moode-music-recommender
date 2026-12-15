@@ -5,6 +5,8 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+## 1.0.4 - 2026-12-15
+
 - Fixed (1.0.3 slip): the timing log's call clashed with an event field called `kind`, so "More like this" failed with "bad request".
   The log call can no longer raise, and the whole listening simulation now runs with the log switched on.
 
