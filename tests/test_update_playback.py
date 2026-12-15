@@ -39,7 +39,7 @@ def reset_markers():
 def run(env, *args, timeout=40):
     reset_markers()
     return subprocess.run([sys.executable, str(ROOT / "update.py"), *args], env=env, capture_output=True,
-                          text=True, timeout=timeout, cwd=ROOT)
+                          text=True, timeout=timeout, cwd=ROOT, stdin=subprocess.DEVNULL)   # no keyboard: a script run from a terminal would wait for "yes"
 
 
 def alive(pid):
@@ -73,7 +73,7 @@ def main():
 
     print("music starts while embedding")
     reset_markers()
-    p = subprocess.Popen([sys.executable, str(ROOT / "update.py")], env=env_for(port, 30), cwd=ROOT,
+    p = subprocess.Popen([sys.executable, str(ROOT / "update.py")], env=env_for(port, 30), cwd=ROOT, stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     for _ in range(100):
         if (DATA / "stub_child_pid").exists():
@@ -115,7 +115,7 @@ def main():
     mpd.state = "stop"
     env = env_for(port, 12, INVOCATION_ID="timer-fired")             # as if the timer started it
     reset_markers()
-    sched = subprocess.Popen([sys.executable, str(ROOT / "update.py")], env=env, cwd=ROOT,
+    sched = subprocess.Popen([sys.executable, str(ROOT / "update.py")], env=env, cwd=ROOT, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     t.wait_for(lambda: (DATA / "stub_started").exists(), "scheduled run to start embedding")
     info = webui.run_info()
@@ -126,7 +126,7 @@ def main():
     t.check(webui.run_info()["total"] == 100, "the page gets 'done of total' progress")
     ok, msg = webui.start_embedding(False)
     t.check(not ok and "already running" in msg and "schedule" in msg, "Start is refused while the scheduled run is going")
-    r = subprocess.run([sys.executable, str(ROOT / "update.py")], env=env_for(port, 12), capture_output=True, text=True,
+    r = subprocess.run([sys.executable, str(ROOT / "update.py")], env=env_for(port, 12), stdin=subprocess.DEVNULL, capture_output=True, text=True,
                        cwd=ROOT, timeout=30)
     t.check(r.returncode == 0 and (DATA / "stub_started").read_text() == first_pid, "a second start (timer or manual) does not start another embedder")
     t.check("another update is still running" in log_text(), "and says why in the log")
@@ -138,7 +138,7 @@ def main():
 
     (DATA / "update.request").write_text(json.dumps({"trigger": "control page", "force": True, "ack": True, "at": time.time()}))
     mpd.play(0)                                                        # music plays, but the page asked to ignore that
-    r = subprocess.run([sys.executable, str(ROOT / "update.py")], env=env_for(port, 1), capture_output=True, text=True,
+    r = subprocess.run([sys.executable, str(ROOT / "update.py")], env=env_for(port, 1), stdin=subprocess.DEVNULL, capture_output=True, text=True,
                        cwd=ROOT, timeout=30)
     t.check(r.returncode == 0 and (DATA / "stub_finished").exists(), "a run started from the page with 'run anyway' ignores the player")
     t.check("started by: control page" in log_text(), "and is recorded as started from the page")
