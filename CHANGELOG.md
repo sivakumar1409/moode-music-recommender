@@ -5,6 +5,8 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+## 1.0.5 - 2026-12-15
+
 - Fixed: the page and player froze for minutes while cover pictures loaded. Pictures inside song files were fetched through MPD,
   which reads the whole file over the network (71 seconds for a 58 MB WAV, and every other player command waited behind it).
   The picture is now read from the file's tags directly (a few KB, about 0.1 s), and MPD's slow command is not used for WAV or AIFF files.
