@@ -134,6 +134,41 @@ def main():
     for bad in ("../../etc/passwd.wav", "NAS/../../../etc/passwd.flac", "/etc/passwd.flac", "NAS//Nas/x.wav", "NAS/Nas/Album/notes.txt", "", "NAS/Nas/a\0b.wav"):
         check(covers.music_path(bad) is None, f"a path from the web is refused: {bad!r}")
 
+    print("other disks and shares")
+    mpd_dir = root / "mpdmusic"
+    (mpd_dir / "SDCARD").mkdir(parents=True)
+    os.environ["MUSICREC_MPD_MUSIC_DIR"] = str(mpd_dir)                       # MPD's own folder is not on this machine's disks
+    usb = root / "media" / "Disk1" / "Rock"
+    nas = root / "mnt" / "NAS" / "Music" / "Jazz"
+    internal = root / "internal" / "Library" / "Pop"
+    for d in (usb, nas, internal):
+        d.mkdir(parents=True)
+    make_flac(usb / "01 Song.flac")
+    make_flac(nas / "02 Song.flac")
+    make_flac(internal / "03 Song.flac")
+    os.environ["MUSICREC_DRIVE_DIRS"] = f"{root / 'media'}:{root / 'mnt' / 'NAS'}"
+    os.environ["MUSICREC_EXTRA_DRIVES"] = f"Internal={root / 'internal'}"
+    os.environ["MUSICREC_LIBRARY"] = ""
+    import importlib
+    import config as _config
+    importlib.reload(_config)
+    check(covers.music_path("USB/Disk1/Rock/01 Song.flac") == str(usb / "01 Song.flac"), "a USB disk: USB/Disk1/Rock/... is found under /media/Disk1")
+    check(covers.music_path("NAS/Music/Jazz/02 Song.flac") == str(nas / "02 Song.flac"), "a NAS share is found under its mount")
+    check(covers.music_path("Library/Pop/03 Song.flac") == str(internal / "03 Song.flac"), "an internal disk named by hand is found")
+    check(covers.embedded(covers.music_path("USB/Disk1/Rock/01 Song.flac")) == FRONT, "... and its picture is read like any other")
+    (mpd_dir / "SDCARD" / "Tunes").mkdir()
+    make_flac(mpd_dir / "SDCARD" / "Tunes" / "04 Song.flac")
+    check(covers.music_path("SDCARD/Tunes/04 Song.flac") == str(mpd_dir / "SDCARD" / "Tunes" / "04 Song.flac"),
+          "anything in MPD's own music folder (SD card, any link) is found exactly as MPD finds it")
+    conf = root / "mpd.conf"
+    conf.write_text('# comment\nmusic_directory   "%s"  # where\nport 6600\n' % (mpd_dir,))
+    del os.environ["MUSICREC_MPD_MUSIC_DIR"]
+    covers.MPD_CONF = (str(root / "nope.conf"), str(conf))
+    check(covers._mpd_music_dir() == str(mpd_dir), "without the setting, the music_directory of MPD's own config is used")
+    covers.MPD_CONF = (str(root / "nope.conf"),)
+    check(covers._mpd_music_dir() == "/var/lib/mpd/music", "... and moOde's default folder when there is no config")
+    os.environ["MUSICREC_MPD_MUSIC_DIR"] = str(root)
+
     print("in the player")
     log = []
     p = P.Player("127.0.0.1", 6600, client_factory=lambda: FakeClient(log), moode_web="")
