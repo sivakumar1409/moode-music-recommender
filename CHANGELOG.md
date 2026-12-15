@@ -5,6 +5,8 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+## 1.0.0 - 2026-12-15
+
 First numbered release of Deeper moOde (Listen Deeper by Avis Labs).
 
 - Next-song recommendations from your own library (CLAP audio embeddings), learning from what you play and skip.
