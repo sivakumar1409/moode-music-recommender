@@ -3,27 +3,24 @@
 **Listen Deeper by Avis Labs.** A player page and a next-song recommender for [moOde audio player](https://moodeaudio.org),
 built on your own music library.
 
-## Install (on the Raspberry Pi next to your music)
+## Install
 
-You need a Raspberry Pi running Raspberry Pi OS Lite **64-bit** (`uname -m` says `aarch64`), about 3 GB free, internet
-access, a music folder the Pi can read, and moOde's address (for example `moode.local`). moOde itself is not changed.
-
-1. Copy your embeddings first if you already made them on a computer (this saves days of work on the Pi):
-   `rsync -av --ignore-existing data/ pi@<pi>:~/music-recommender/data/`
-2. On the Pi, run one line (replace the folder with your music folder):
+Run this **on the Raspberry Pi that runs moOde** (Raspberry Pi OS Lite, 64-bit; about 3 GB of free space and internet
+access). Paste it into the Pi's terminal:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sivakumar1409/moode-music-recommender/main/bootstrap.sh \
-  | sudo bash -s -- --mpd-host localhost --library /mnt/NAS/<your music folder>
+  | sudo bash -s -- --yes --mpd-host localhost
 ```
 
-   It downloads the newest release into `~/music-recommender`, installs everything (10 to 25 minutes, the AI model is
-   downloaded once and then runs offline), starts the service and runs a self-check. Run the same line again to update.
-3. Open **`http://<pi address>:8780/`** in any browser (phone, tablet or computer).
-4. Check it: `musicrec check` (PASS / WARN / FAIL for every part) and `musicrec status`.
+That is all. It asks no questions and uses these defaults:
 
-Later updates: System tab, **Update now** (installs the newest release and rolls back by itself if it fails).
-Full guide, options and troubleshooting: [`deploy/README.md`](deploy/README.md). Version history: [`CHANGELOG.md`](CHANGELOG.md).
+- **moOde is on the same Pi**, so it talks to moOde at `localhost`.
+- **Your music** is found automatically on the drives already connected to the Pi (USB disks, NAS shares).
+- **The page** is at `http://<your Pi's address>:8780/`, for example `http://moode.local:8780/`, from any phone or computer.
+
+The install takes 10 to 25 minutes. When it finishes, open the page. To update later, use **Update now** in the System tab.
+More options and troubleshooting: [`deploy/README.md`](deploy/README.md). Version history: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## What Deeper moOde does
 
