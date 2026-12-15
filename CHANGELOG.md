@@ -5,6 +5,13 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+- New player page: side menu, large cover, format chips (FLAC, bit depth, sample rate, drive), bigger controls.
+- "Up next, picked for you": the songs the recommender will play, each with a match score and a plain reason.
+- "More like this" and "Less like this" buttons: the recommender learns from them ("less" also skips the song).
+- Auto-recommend switch: turn the recommender's queue filling on or off.
+- Library search rebuilt: one search box (press / anywhere), filters with counts, top result with Play all and Start radio,
+  songs table and album tiles. Single and consume moved to "Play options".
+
 ## 1.0.0
 
 First numbered release of Deeper moOde (Listen Deeper by Avis Labs).

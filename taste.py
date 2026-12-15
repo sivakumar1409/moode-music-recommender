@@ -132,8 +132,12 @@ class Taste:
         since = time.time() - window_days * 86400
         try:
             db = sqlite3.connect(f"file:{self.plays_file()}?mode=ro", uri=True, timeout=5)
-            rows = db.execute("SELECT started, rel_path, duration, played, outcome, hour, weekday FROM plays "
-                              "WHERE started >= ? AND outcome IS NOT NULL ORDER BY started", (since,)).fetchall()
+            try:
+                rows = db.execute("SELECT started, rel_path, duration, played, outcome, hour, weekday, end_reason FROM plays "
+                                  "WHERE started >= ? AND outcome IS NOT NULL ORDER BY started", (since,)).fetchall()
+            except sqlite3.OperationalError:              # a log from before end_reason existed
+                rows = [r + (None,) for r in db.execute("SELECT started, rel_path, duration, played, outcome, hour, weekday "
+                        "FROM plays WHERE started >= ? AND outcome IS NOT NULL ORDER BY started", (since,)).fetchall()]
             db.close()
             return rows
         except sqlite3.Error:
@@ -171,8 +175,9 @@ class Taste:
         pos_w, neg_w = np.zeros(n), np.zeros(n)                           # taste centroids, decayed with the artist half-life
         time_w = np.zeros(n)
         counts = {"early": 0, "late": 0, "fin": 0}
-        for started, rel, duration, played, outcome, hour, weekday in rows:
-            kind = classify(outcome, played, duration, s)
+        for started, rel, duration, played, outcome, hour, weekday, end_reason in rows:
+            # "less like this" counts as an early skip, "more like this" as a finished song, however long it played
+            kind = "early" if end_reason == "disliked" else "finish" if end_reason == "liked" else classify(outcome, played, duration, s)
             i = index.get(nfc(rel or ""))
             if kind is None or i is None:
                 continue

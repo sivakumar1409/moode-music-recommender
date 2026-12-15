@@ -52,7 +52,8 @@ def main():
 
     def suggest(context, k, exclude, source="api"):
         suggestions.append((context, k, source))
-        return 200, {"tracks": [{"rel_path": "Album B/01 Delta.flac"}, {"rel_path": "Album B/02 Epsilon.flac"}]}
+        return 200, {"tracks": [{"rel_path": "Album B/01 Delta.flac", "title": "Delta", "artist": "Bob", "album": "Album B", "score": 0.91},
+                                {"rel_path": "Album B/02 Epsilon.flac", "title": "Epsilon", "artist": "Bob", "album": "Album B", "score": 0.84}]}
 
     class Map:
         def to_rel(self, uri):
@@ -271,6 +272,37 @@ def main():
     webui.HOOKS["player"] = None
     r = P.handle(None, "GET", "state", "", None)
     check(r[0] == 503, "without MPD_HOST the player routes say so")
+
+    print("up next, more/less like this, auto-recommend")
+    class FakeHelper:
+        def __init__(self):
+            self.auto, self.score_of, self.fb = True, {}, []
+        def feedback(self, kind, rel):
+            self.fb.append((kind, rel))
+        def set_auto(self, on):
+            self.auto = on
+    h = FakeHelper()
+    p.helper = h
+    rec_ids.clear()
+    P.handle(p, "POST", "queue", "", {"action": "replace", "uris": [s["file"] for s in SONGS[:3]]})
+    P.handle(p, "POST", "cmd", "", {"cmd": "play"})
+    wait_for(lambda: (p.last_status or {}).get("state") == "play", "playing")
+    r = P.handle(p, "GET", "upnext", "", None)
+    check(r[0] == 200 and r[1]["available"] and r[1]["current"]["title"] == "Alpha", "upnext names the song playing")
+    check(len(r[1]["more"]) >= 1 and all(0 <= m["score"] <= 99 and m["reason"] for m in r[1]["more"]),
+          "upnext offers fresh picks with a 0-99 match score and a reason")
+    r = P.handle(p, "GET", "auto", "", None)
+    check(r[1] == {"available": True, "on": True}, "auto-recommend reports its state")
+    r = P.handle(p, "POST", "auto", "", {"on": False})
+    check(r[1]["on"] is False and h.auto is False, "auto-recommend can be switched off")
+    r = P.handle(p, "POST", "feedback", "", {"kind": "bogus"})
+    check(r[0] == 400, "feedback with an unknown kind is refused")
+    r = P.handle(p, "POST", "feedback", "", {"kind": "more"})
+    check(r[0] == 200 and r[1]["learned"] and h.fb[-1] == ("more", "Album A/01 Alpha.flac"), "'more like this' is passed to the learning")
+    r = P.handle(p, "POST", "feedback", "", {"kind": "less"})
+    check(r[0] == 200 and h.fb[-1][0] == "less", "'less like this' is passed to the learning")
+    p.helper = None
+    check(P.handle(p, "GET", "auto", "", None)[1] == {"available": False, "on": False}, "without the recommender, auto-recommend says it is unavailable")
 
     print("the connection drops")
     srv.shutdown()

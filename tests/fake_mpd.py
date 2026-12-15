@@ -37,6 +37,8 @@ class FakeMPD:
                        ("Track", "track")):
             if s.get(tag):
                 out.append((k, s[tag]))
+        if s.get("format"):
+            out.append(("Format", s["format"]))
         out.append(("duration", s.get("duration", 180.0)))
         if pos is not None:
             out += [("Pos", pos), ("Id", qid)]

@@ -51,10 +51,10 @@ def write_plays(rows):
     path.unlink(missing_ok=True)
     db = sqlite3.connect(path)
     db.execute("""CREATE TABLE plays(id INTEGER PRIMARY KEY, started REAL, rel_path TEXT, added_by TEXT,
-        prev_rel_path TEXT, duration REAL, played REAL, outcome TEXT, hour INTEGER, weekday INTEGER)""")
-    for days, i, outcome, played, dur, hour, wd in rows:
-        db.execute("INSERT INTO plays(started, rel_path, added_by, duration, played, outcome, hour, weekday) "
-                   "VALUES(?,?,?,?,?,?,?,?)", (NOW - days * DAY, rels[i], "recommender", dur, played, outcome, hour, wd))
+        prev_rel_path TEXT, duration REAL, played REAL, outcome TEXT, hour INTEGER, weekday INTEGER, end_reason TEXT)""")
+    for days, i, outcome, played, dur, hour, wd, *why in rows:
+        db.execute("INSERT INTO plays(started, rel_path, added_by, duration, played, outcome, hour, weekday, end_reason) "
+                   "VALUES(?,?,?,?,?,?,?,?,?)", (NOW - days * DAY, rels[i], "recommender", dur, played, outcome, hour, wd, why[0] if why else None))
     db.commit()
     db.close()
 
@@ -92,6 +92,12 @@ def main():
     check(taste.classify("skipped", 170, 200, s) == "mostly", "skipped at 85%: counts as played (half a finish)")
     check(taste.classify("stopped", 50, 200, s) is None and taste.classify(None, 0, 0, s) is None,
           "stopped or still playing: ignored")
+
+    print("more / less like this")
+    b = learn([(0.1, 5, "skipped", 150, 200, 12, 2, "disliked")])
+    check(b[5] == b.min() and b[5] < -0.2, "'less like this' counts as an early skip, even when most of the song was heard")
+    b = learn([(0.1, 5, "skipped", 6, 200, 12, 2, "liked")])
+    check(b[5] >= 0 and b[5] == b.max(), "'more like this' counts as a finished song, even after an early skip")
 
     print("the song itself")
     b = learn([early(5)])

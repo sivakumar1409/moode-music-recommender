@@ -225,6 +225,46 @@ class Helper:
         self.added_ids = collections.deque(maxlen=200)   # MPD song ids that WE queued
         self.retry_after = 0.0
         self.warned = set()
+        self.score_of = collections.OrderedDict()       # song id -> the recommender's score when WE queued it
+        self.auto = self._load_auto()                    # keep the queue topped up with recommendations (page switch)
+
+    @staticmethod
+    def _auto_file():
+        return config.DATA / "autoqueue.json"
+
+    def _load_auto(self):
+        try:
+            return bool(json.loads(self._auto_file().read_text()).get("on", True))
+        except (OSError, ValueError, AttributeError):
+            return True
+
+    def set_auto(self, on):
+        self.auto = bool(on)
+        try:
+            self._auto_file().write_text(json.dumps({"on": self.auto}))
+        except OSError as e:
+            log.warning("could not save the auto-recommend switch: %s", e)
+        self.ev("auto_queue", on=self.auto)
+        log.info("auto-recommend %s", "on" if self.auto else "off")
+
+    def feedback(self, kind, rel):
+        """'more' / 'less' like this from the page. The song being played gets the verdict when it ends; any other
+        song gets a play-log row of its own, so the learning sees it either way."""
+        c = self.cur
+        if c and c["rel"] == rel:
+            c["verdict"] = kind
+        else:
+            row = self.playlog.start(rel, "other", None)
+            self.playlog.finish(row, 0.0, 0.0, "skipped" if kind == "less" else "finished",
+                                "disliked" if kind == "less" else "liked")
+            if kind == "less":
+                self.skipped.append(rel)
+            if self.on_play:
+                try:
+                    self.on_play()
+                except Exception as e:
+                    log.warning("learning update failed: %s", e)
+        self.ev("feedback", rel=rel, kind=kind)
 
     @property
     def events(self):
@@ -393,6 +433,11 @@ class Helper:
             new_pos = int(st["song"]) if playing and "song" in st else None
             reason = ("finished" if outcome == "finished" else "stopped" if outcome == "stopped" else
                       "skipped_next" if new_pos == c["pos"] + 1 else "skipped_jump")
+            verdict = c.get("verdict")                   # "more" / "less like this" from the page wins
+            if verdict == "less":
+                outcome, reason = ("skipped" if outcome != "finished" else outcome), "disliked"
+            elif verdict == "more":
+                reason = "liked"
             c["end_reason"] = reason
             self.playlog.finish(c["row"], c["elapsed"], c["duration"], outcome, reason, c["pauses"],
                                 round(c["pause_seconds"], 1), c["seeks"])
@@ -401,12 +446,12 @@ class Helper:
                     pause_seconds=round(c["pause_seconds"], 1), seeks=c["seeks"], added_by=c["by"],
                     pick_id=c["pick_id"], next_pos=new_pos,
                     early_skip=bool(outcome == "skipped" and taste.is_early_skip(c["elapsed"], c["duration"])))
-            if outcome == "skipped" and taste.is_early_skip(c["elapsed"], c["duration"]):
+            if verdict == "less" or (verdict != "more" and outcome == "skipped" and taste.is_early_skip(c["elapsed"], c["duration"])):
                 self.skipped.append(c["rel"])              # a song you rejected must not steer what comes next
                 self.just_skipped = c["rel"]
             else:
                 self.history.append(c["rel"])
-            if outcome in ("finished", "skipped") and self.on_play:
+            if (outcome in ("finished", "skipped") or verdict) and self.on_play:
                 try:
                     self.on_play()
                 except Exception as e:
@@ -436,6 +481,8 @@ class Helper:
 
     # ---- keep the queue topped up -----------------------------------------------------------------------
     def ensure_ahead(self, st):
+        if not self.auto:
+            return
         if st.get("random") == "1":
             return self.warn_once("random", "MPD random mode is on, so the queue order is not predictable; "
                                             "not adding songs while it is on")
@@ -533,6 +580,9 @@ class Helper:
                 continue
             self.added_ids.append(songid)
             self.pick_of[str(songid)] = self.last_pick
+            self.score_of[str(songid)] = tracks[0].get("score")
+            while len(self.score_of) > 300:
+                self.score_of.popitem(last=False)
             while len(self.pick_of) > 300:
                 self.pick_of.popitem(last=False)
             self.ev("queue_add", songid=songid, rel=rel, pick_id=self.last_pick, title=tracks[0]["title"],

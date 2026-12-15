@@ -14,6 +14,9 @@ player). The page (ui/app.html) is loaded once; after that it only calls this AP
   POST /api/player/queue      {action, ...}      add addplay playnext replace remove clear move shuffle
   POST /api/player/playlist   {action, ...}      save load rename delete add remove
   POST /api/player/similar    {uri, play}        queue songs that sound like this one (the recommender)
+  GET  /api/player/upnext                        what the recommender plays next, with a match score and a reason
+  POST /api/player/feedback   {kind, uri}        "more" / "less" like this: the learning takes it as a strong signal
+  GET  /api/player/auto,  POST {on}              the recommender keeping the queue topped up: on / off
 
 Two MPD connections: one for commands (one at a time), one that only waits for changes (idle).
 """
@@ -32,6 +35,18 @@ from mpd import CommandError, ConnectionError as MPDConnectionError, MPDClient
 
 log = logging.getLogger("musicrec.player")
 
+# the Listen Deeper mark on warm paper: the picture for songs without cover art (thumbnails ask with ph=1)
+PLACEHOLDER = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-60 -50 240 240"><rect x="-60" y="-50" width="240" height="240" fill="#F4F1EA"/>'
+               b'<path d="M40 4 Q60 -5 80 4" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round"/>'
+               b'<path d="M30 -6 Q60 -17 90 -6" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round" stroke-opacity="0.55"/>'
+               b'<path d="M40 116 Q60 125 80 116" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round"/>'
+               b'<path d="M30 126 Q60 137 90 126" fill="none" stroke="#B8864B" stroke-width="3" stroke-linecap="round" stroke-opacity="0.55"/>'
+               b'<polygon points="26,18 94,18 64,58 56,58" fill="#121417"/><ellipse cx="60" cy="18" rx="34" ry="7" fill="#121417"/>'
+               b'<ellipse cx="60" cy="18" rx="28" ry="4" fill="none" stroke="#F4F1EA" stroke-opacity="0.35" stroke-width="1"/>'
+               b'<polygon points="56,62 64,62 94,102 26,102" fill="#B8864B"/><ellipse cx="60" cy="102" rx="34" ry="7" fill="#B8864B"/>'
+               b'<rect x="51" y="55" width="18" height="10" rx="2" fill="#7A5529"/><path d="M52 60 Q36 68 22 80" fill="none" stroke="#121417" stroke-width="1.5"/>'
+               b'<circle cx="22" cy="80" r="5" fill="#121417"/><path d="M68 60 Q84 54 99 42" fill="none" stroke="#121417" stroke-width="1.5"/>'
+               b'<circle cx="99" cy="42" r="5" fill="#121417"/></svg>')
 MAX_LIST = 3000                  # rows sent for one folder / search / playlist
 ART_CACHE = 80                   # cover pictures kept in memory
 
@@ -66,7 +81,8 @@ def song_dict(e):
     dur = num(e.get("duration"), num(str(e.get("time", "0")).split(":")[-1]))
     return {"uri": f, "title": first(e.get("title")) or os.path.basename(f), "artist": first(e.get("artist")) or first(e.get("albumartist")),
             "album": first(e.get("album")), "duration": dur, "track": first(e.get("track")),
-            "id": int(e["id"]) if "id" in e else None, "pos": int(e["pos"]) if "pos" in e else None}
+            "id": int(e["id"]) if "id" in e else None, "pos": int(e["pos"]) if "pos" in e else None,
+            "format": first(e.get("format"))}
 
 
 def vals(res, tag):
@@ -121,11 +137,13 @@ class Hub:
 
 class Player:
     def __init__(self, host, port=6600, password="", pathmap=None, suggest=None, rec_ids=None, moode_web=None,
-                 client_factory=None):
+                 client_factory=None, helper=None):
         self.host, self.port, self.password = host, int(port), password or ""
         self.pathmap = pathmap
         self.suggest = suggest                       # state.suggest(context, k, exclude, source) -> (code, body)
         self.rec_ids = rec_ids or (lambda: set())    # MPD song ids that the recommender queued
+        self.helper = helper                         # moode_helper.Helper: feedback, auto-queue switch, scores
+        self._upnext = (None, None)                  # (song id, queue version) -> the last answer
         self.moode_web = moode_web if moode_web is not None else (f"http://{host}" if host else None)
         self.factory = client_factory or MPDClient
         self.lock = threading.RLock()
@@ -505,6 +523,102 @@ class Player:
         return self._do(run)
 
 
+    # ------------------------------------------------------------------------------------------ recommendations
+    @staticmethod
+    def _reason(cur, s):
+        same = lambda a, b: bool(a) and bool(b) and a.strip().casefold() == b.strip().casefold()
+        if same(cur.get("album"), s.get("album")):
+            return "Same album, similar sound"
+        if same(cur.get("artist"), s.get("artist")):
+            return "Same artist, similar sound"
+        return "Sounds like the song playing now"
+
+    def upnext(self, k=3):
+        """The songs the recommender has queued after the current one, then fresh picks it would add, each with a
+        match score (0-100, from the recommender's own score) and a plain reason."""
+        st = self.last_status or {}
+        key = (st.get("songid"), st.get("playlist"))
+        if key[0] is not None and self._upnext[0] == key:
+            return self._upnext[1]
+        scores = getattr(self.helper, "score_of", {}) if self.helper else {}
+        rec = {str(i) for i in self.rec_ids()}
+
+        def read(c):
+            s, cur = c.status(), c.currentsong()
+            pos, length = int(s.get("song", -1)), int(s.get("playlistlength", 0))
+            ahead = c.playlistinfo(f"{pos + 1}:{min(length, pos + 12)}") if 0 <= pos < length - 1 else []
+            return s, cur, ahead
+        s, cur, ahead = self._do(read)
+        out = {"available": True, "current": song_dict(cur) if cur else None, "queued": [], "more": [], "message": ""}
+        if not cur:
+            return out
+        cd = out["current"]
+        for e in ahead:
+            if str(e.get("id")) in rec and len(out["queued"]) < k:
+                d = song_dict(e)
+                sc = scores.get(str(e.get("id")))
+                d.update(score=None if sc is None else max(0, min(99, round(sc * 100))), reason=self._reason(cd, d))
+                out["queued"].append(d)
+        want = k + 1 - len(out["queued"])
+        if self.suggest is None or self.pathmap is None:
+            out.update(available=False, message="Recommendations are not available here.")
+        elif want > 0:
+            rel = self.pathmap.to_rel(cd["uri"])
+            if not rel:
+                out["message"] = "The song playing now is not in the recommender's library."
+            else:
+                exclude = [r for r in (self.pathmap.to_rel(e.get("file", "")) for e in ahead) if r]
+                code, got = self.suggest([rel], want, exclude, source="preview")
+                if code != 200:
+                    out.update(available=code != 503, message=got.get("message") or "The recommender has no answer yet.")
+                else:
+                    def uris(c):
+                        return [(t, self.pathmap.to_uri(t["rel_path"], c)) for t in got["tracks"]]
+                    for t, u in self._do(uris):
+                        if u:
+                            d = {"uri": u, "title": t["title"] or os.path.basename(u), "artist": t["artist"], "album": t["album"],
+                                 "score": max(0, min(99, round(t["score"] * 100)))}
+                            d["reason"] = self._reason(cd, d)
+                            out["more"].append(d)
+        if key[0] is not None:
+            self._upnext = (key, out)
+        return out
+
+    def feedback(self, b):
+        """More / less like this. The learning counts "less" like an early skip and "more" like a finished song;
+        "less" also skips to the next song, "more" queues similar songs after this one."""
+        kind = b.get("kind")
+        if kind not in ("more", "less"):
+            raise PlayerError("kind must be 'more' or 'less'")
+        st, cur = self._do(lambda c: (c.status(), c.currentsong()))
+        uri = b.get("uri") or (cur or {}).get("file", "")
+        if not uri:
+            raise PlayerError("nothing is playing")
+        rel = self.pathmap.to_rel(uri) if self.pathmap else None
+        learned = False
+        if self.helper is not None and rel:
+            self.helper.feedback(kind, rel)
+            learned = True
+        added = 0
+        if kind == "less":
+            if cur and cur.get("file") == uri and st.get("state") in ("play", "pause"):
+                self._do(lambda c: c.next())
+        elif self.suggest is not None:
+            try:
+                added = self.similar({"uri": uri, "next": True, "count": 4}).get("added", 0)
+            except PlayerError:
+                pass
+        self._upnext = (None, None)
+        return {"ok": True, "learned": learned, "added": added}
+
+    def auto(self, b=None):
+        if self.helper is None:
+            return {"available": False, "on": False}
+        if b is not None and "on" in b:
+            self.helper.set_auto(bool(b["on"]))
+        return {"available": True, "on": bool(self.helper.auto)}
+
+
 # ------------------------------------------------------------------------------------------------ HTTP glue
 def handle(player, method, path, query, body):
     """-> (status code, payload, content type). payload is a dict (JSON) or bytes."""
@@ -525,9 +639,15 @@ def handle(player, method, path, query, body):
                 return 200, player.library(q.get("kind", "artists"), q.get("artist", ""), q.get("album", "")), "application/json"
             if path == "playlists":
                 return 200, player.playlists(q.get("name")), "application/json"
+            if path == "upnext":
+                return 200, player.upnext(), "application/json"
+            if path == "auto":
+                return 200, player.auto(), "application/json"
             if path == "art":
                 got = player.art_for(q.get("uri", ""))
                 if not got:
+                    if q.get("ph"):                      # thumbnails ask for the brand mark rather than a 404
+                        return 200, PLACEHOLDER, "image/svg+xml"
                     return 404, b"", "image/png"
                 return 200, got[0], got[1]
         elif method == "POST":
@@ -539,6 +659,10 @@ def handle(player, method, path, query, body):
                 return 200, player.playlist_action(body), "application/json"
             if path == "similar":
                 return 200, player.similar(body), "application/json"
+            if path == "feedback":
+                return 200, player.feedback(body), "application/json"
+            if path == "auto":
+                return 200, player.auto(body), "application/json"
         return 404, {"message": "not found"}, "application/json"
     except PlayerError as e:
         return e.code, {"message": str(e)}, "application/json"
