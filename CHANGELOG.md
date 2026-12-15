@@ -5,6 +5,8 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+## 1.0.6 - 2026-12-15
+
 - Changed: finding a song's picture works for any disk or share that is mounted (a NAS, a USB disk, an internal disk, an SD card),
   not only the NAS: MPD's own music folder is tried first (its location is read from MPD's config), then every place this program
   already looks for music (the drive folders, drives named by hand, the main library).
