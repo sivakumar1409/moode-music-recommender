@@ -4,6 +4,7 @@ install, roll back) and selfupdate.py (what the page shows). The script is run f
 (file:// instead of GitHub, a fake GitHub API, a stub instead of install.sh)."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -71,6 +72,12 @@ def run_update(p, url, install="true", tag="", extra_env=None):
     if tag:
         env["MUSICREC_UPDATE_TAG"] = tag
     env.update(extra_env or {})
+    if not shutil.which("flock"):          # macOS has no flock: a stand-in that locks file descriptor 9 the same way
+        shim = TMP / "shim"
+        shim.mkdir(exist_ok=True)
+        (shim / "flock").write_text('#!/bin/sh\nexec python3 -c "import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)"\n')
+        (shim / "flock").chmod(0o755)
+        env["PATH"] = str(shim) + os.pathsep + env.get("PATH", "")
     r = subprocess.run(["bash", str(ROOT / "deploy" / "selfupdate.sh"), "nobody", str(p)], env=env, capture_output=True, text=True, timeout=60)
     st = json.loads((p / "data" / "selfupdate.json").read_text())
     return r, st
