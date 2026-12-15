@@ -5,6 +5,8 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+## 1.0.2 - 2026-12-15
+
 - Fixed: a failed update's banner stayed in the System tab for good, even after reloading, checking for updates and a working Update now.
   It now shows for half an hour after the failure, has a Dismiss button, and is hidden once the installed version has changed.
 
