@@ -5,6 +5,9 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+- Fixed: clicking the Listen Deeper logo only changed the address to `#player`; now it opens the Player. Typing a page's address
+  (`#library`, `#sys`, ...) and the browser's back button now change the page too.
+
 ## 1.0.0 - 2026-12-15
 
 First numbered release of Deeper moOde (Listen Deeper by Avis Labs).

@@ -329,6 +329,20 @@ def main():
         check("Core 1" in a and "Running for" in pg.inner_text("#sysbody"), "per-core bars and details are shown")
         pg.wait_for_timeout(2600)
         check(pg.locator("#sysbody .big").count() >= 2, "the numbers keep refreshing without the page flickering to blank")
+        # the logo and the address bar change the page, not only the address
+        pg.click("#brand")
+        pg.wait_for_function("document.getElementById('v-player').classList.contains('on')", timeout=3000)
+        check(pg.evaluate("location.hash") == "#player" and pg.is_visible("#v-player") and not pg.is_visible("#v-sys"),
+              "clicking the logo from another page opens the Player (it used to change only the address)")
+        pg.evaluate("location.hash='#library'")
+        pg.wait_for_function("document.getElementById('v-library').classList.contains('on')", timeout=3000)
+        check(pg.is_visible("#v-library") and not pg.is_visible("#v-player") and pg.locator("#tabs button.on").get_attribute("data-v") == "library",
+              "typing a page's address (#library) opens that page and marks its tab")
+        pg.click("[data-v=sys]")
+        pg.click("#brand")
+        pg.evaluate("location.hash='#sys'")
+        pg.wait_for_function("document.getElementById('v-sys').classList.contains('on')", timeout=3000)
+        check(pg.is_visible("#v-sys"), "and a link to #sys opens the System tab again")
         pg.set_viewport_size({"width": 390, "height": 844})
         check(pg.evaluate(fits), "the System tab fits a phone")
         r = pg.evaluate("(()=>{const b=[...document.querySelectorAll('#tabs button')].map(x=>x.getBoundingClientRect());return {n:b.length,l:Math.min(...b.map(x=>x.left)),r:Math.max(...b.map(x=>x.right)),w:innerWidth}})()")

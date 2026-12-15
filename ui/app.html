@@ -1124,6 +1124,9 @@ function show(v){
   window.scrollTo(0,0);
 }
 $("tabs").addEventListener("click",e=>{const b=e.target.closest("[data-v]");if(b)show(b.dataset.v)});
+/* the logo goes to the Player, and the address bar / back button follow the page (the hash used to change without the page changing) */
+$("brand").addEventListener("click",e=>{e.preventDefault();show("player")});
+addEventListener("hashchange",()=>{const v=location.hash.slice(1);if(["player","library","playlists","rec","sys"].includes(v)&&v!==curView)show(v)});
 $("recf").onload=()=>{if($("recf").getAttribute("src"))$("recload").style.display="none"};
 $("queue").innerHTML=skel(6);$("lib").innerHTML=skel(8);$("pl").innerHTML=skel(5);
 const hv=location.hash.slice(1);if(["library","playlists","rec","sys"].includes(hv))show(hv);
