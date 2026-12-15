@@ -1,9 +1,51 @@
-# Personal music recommender
+# Deeper moOde
 
-Recommends the next song from your own library, using what the music sounds like (AI audio embeddings)
-and, later, what you actually play and skip.
+**Listen Deeper by Avis Labs.** A player page and a next-song recommender for [moOde audio player](https://moodeaudio.org),
+built on your own music library.
 
-## What is here (phase 1)
+## Install (on the Raspberry Pi next to your music)
+
+You need a Raspberry Pi running Raspberry Pi OS Lite **64-bit** (`uname -m` says `aarch64`), about 3 GB free, internet
+access, a music folder the Pi can read, and moOde's address (for example `moode.local`). moOde itself is not changed.
+
+1. Copy your embeddings first if you already made them on a computer (this saves days of work on the Pi):
+   `rsync -av --ignore-existing data/ pi@<pi>:~/music-recommender/data/`
+2. On the Pi, run one line (replace the folder with your music folder):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sivakumar1409/moode-music-recommender/main/bootstrap.sh \
+  | sudo bash -s -- --mpd-host localhost --library /mnt/NAS/<your music folder>
+```
+
+   It downloads the newest release into `~/music-recommender`, installs everything (10 to 25 minutes, the AI model is
+   downloaded once and then runs offline), starts the service and runs a self-check. Run the same line again to update.
+3. Open **`http://<pi address>:8780/`** in any browser (phone, tablet or computer).
+4. Check it: `musicrec check` (PASS / WARN / FAIL for every part) and `musicrec status`.
+
+Later updates: System tab, **Update now** (installs the newest release and rolls back by itself if it fails).
+Full guide, options and troubleshooting: [`deploy/README.md`](deploy/README.md). Version history: [`CHANGELOG.md`](CHANGELOG.md).
+
+## What Deeper moOde does
+
+Deeper moOde is a second page for moOde, running on your Pi, that plays your library and chooses what comes next by how
+the music **sounds**, not by what a streaming service wants you to hear.
+
+- **Player.** Now playing with the cover and its format (FLAC, bit depth, sample rate, which drive), a queue, and
+  playlists. One page that works on a phone, a tablet and a large screen, and updates the moment anything changes in moOde.
+- **Library search.** One search box for songs, albums, artists and folders, with filters, a top result, *Play all* and
+  *Start radio*. Several drives (NAS, USB) are searched together.
+- **Next song, picked for you.** Every song in your library is turned into a numeric "sound fingerprint" with an AI audio
+  model (CLAP). The recommender keeps songs queued that sound like what is playing, avoids repeats and back-to-back
+  songs by the same artist, and adds a little variety. *Up next* shows each pick with a match score and the reason.
+- **It learns from you.** Skips, finished songs, **More like this** and **Less like this**, artists, albums and the time of
+  day gently shift the choices. Everything stays on your Pi.
+- **You stay in control.** An Auto-recommend switch turns the queue filling on or off; you can use the page as a plain player.
+- **Looks after the Pi.** The embedder processes only new songs, never while music is playing. The System tab shows CPU,
+  memory and temperature, and what is using them. Data can be backed up and restored.
+
+Your music never leaves your network: the fingerprints, the play history and the AI model all live on your own Pi.
+
+## For developers: what is in this folder
 
 | File | Job |
 |---|---|
