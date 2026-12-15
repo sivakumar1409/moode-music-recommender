@@ -31,8 +31,6 @@ import urllib.request
 
 from mpd import CommandError, MPDClient, MPDError
 
-import diag
-
 import config
 import logsetup
 import drives
@@ -137,7 +135,6 @@ class LeafMap:
         key = _leaf_key(rel)
         if key not in self.uri_by_key and time.time() - self.loaded > self.REFRESH:
             old, client.timeout = client.timeout, 120
-            t0 = time.monotonic()
             try:
                 self.uri_by_key = {}
                 for e in client.listall():
@@ -145,7 +142,6 @@ class LeafMap:
                         self.uri_by_key.setdefault(_leaf_key(e["file"]), e["file"])
                 self.loaded = time.time()
                 log.info("indexed %d songs in the player", len(self.uri_by_key))
-                diag.emit("index", songs=len(self.uri_by_key), ms=round((time.monotonic() - t0) * 1000))
             finally:
                 client.timeout = old
         return self.uri_by_key.get(key)
@@ -285,8 +281,6 @@ class Helper:
         """Write one event (never raises). A new listening session starts after 30 minutes without activity."""
         now = now or time.time()
         log.debug("event %s %s", type, {k: v for k, v in kw.items() if v is not None})
-        diag.emit("ev", type=type, **{k: (v[:120] if isinstance(v, str) else v) for k, v in kw.items()
-                                       if k not in ("ts", "session") and isinstance(v, (str, int, float, bool))})
         if type in ("play_start", "play_end", "pause", "resume", "play", "stop", "seek", "queue_add_user",
                     "queue_remove_user", "volume", "mode_change") and (self.session is None or now - self.last_activity > 1800):
             self.session = int(now)
@@ -363,7 +357,7 @@ class Helper:
 
     # ---- connection -------------------------------------------------------------------------------------
     def connect(self):
-        c = diag.timed_client(MPDClient(), "helper")
+        c = MPDClient()
         c.timeout = 10
         c.connect(self.host, self.port)
         if self.password:

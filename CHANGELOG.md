@@ -5,6 +5,11 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+- Removed: the temporary diagnostics log (`diag.py`, `data/logs/diag-*.log`) and the timing it added to web requests, player
+  commands, cover pictures and the helper. The slowdown it was added to find is fixed (cover pictures, 1.0.5). The older files
+  `data/logs/diag-*.log` can be deleted by hand: `rm ~/music-recommender/data/logs/diag-*.log`.
+- Kept: a page that goes away before its answer is sent no longer prints an error trace, and the cover-picture reading from the file.
+
 ## 1.0.6 - 2026-12-15
 
 - Changed: finding a song's picture works for any disk or share that is mounted (a NAS, a USB disk, an internal disk, an SD card),

@@ -34,7 +34,6 @@ from collections import OrderedDict
 from mpd import CommandError, ConnectionError as MPDConnectionError, MPDClient
 
 import covers
-import diag
 
 log = logging.getLogger("musicrec.player")
 
@@ -161,26 +160,17 @@ class Player:
         self.last_status = None
 
     # ------------------------------------------------------------------------------------------ connection
-    def _connect(self, conn="cmd"):
-        c = diag.timed_client(self.factory(), conn)
+    def _connect(self):
+        c = self.factory()
         c.timeout = 15
         c.connect(self.host, self.port)
         if self.password:
             c.password(self.password)
         return c
 
-    @staticmethod
-    def _waited(which, t0):
-        """Called with a lock just taken: a long wait for it is written (somebody else was holding it)."""
-        ms = round((time.monotonic() - t0) * 1000)
-        if ms >= diag.LOCK_MS:
-            diag.emit("lock", lock=which, ms=ms, th=threading.current_thread().name)
-
     def _do(self, fn):
         """Run fn(client) on the command connection; reconnect once if it dropped."""
-        t0 = time.monotonic()
         with self.lock:
-            self._waited("cmd", t0)
             for attempt in (0, 1):
                 try:
                     if self.c is None:
@@ -202,13 +192,11 @@ class Player:
 
     def _do_art(self, fn):
         """Like _do, on the separate cover-art connection."""
-        t0 = time.monotonic()
         with self.art_conn_lock:
-            self._waited("art", t0)
             for attempt in (0, 1):
                 try:
                     if self.art_c is None:
-                        self.art_c = self._connect("art")
+                        self.art_c = self._connect()
                         self.art_c.timeout = 30
                     return fn(self.art_c)
                 except (MPDConnectionError, OSError, BrokenPipeError):
@@ -473,18 +461,15 @@ class Player:
     def art_for(self, uri):
         """-> (bytes, mime) or None. Album art is the same for a whole folder, so it is cached per folder."""
         key = os.path.dirname(uri) or uri
-        t0 = time.monotonic()
         with self.art_lock:
             hit = self.art.get(key)
             if hit is not None:
                 self.art.move_to_end(key)
                 if hit[0]:
-                    diag.emit("art", src="cache", ms=0, key=key[-80:], found=True)
                     return hit[0], hit[1]
                 if time.time() - hit[2] < 600:                    # no picture: do not ask again for a while
-                    diag.emit("art", src="cache", ms=0, key=key[-80:], found=False)
                     return None
-        src, data = "none", None
+        data = None
         # 1. a cover.jpg beside the songs (MPD: quick); 2. the picture inside the file, read here (a few KB, see covers.py);
         # 3. MPD's readpicture only when the file cannot be reached from here and is not a WAV or AIFF (it reads the whole file)
         path = covers.music_path(uri) if covers.available() else None
@@ -492,7 +477,7 @@ class Player:
             if name == "file":
                 got = covers.embedded(path) if path else None
                 if got:
-                    data, src = got, "file"
+                    data = got
                     break
                 continue
             if name == "readpicture" and (path or os.path.splitext(uri)[1].lower() in (".wav", ".aif", ".aiff")):
@@ -501,7 +486,6 @@ class Player:
                 r = self._do_art(lambda c: getattr(c, name)(uri))
                 if r and r.get("binary"):
                     data = bytes(r["binary"])
-                    src = name
                     break
             except (PlayerError, CommandError, TypeError):
                 continue
@@ -511,15 +495,13 @@ class Player:
                 with urllib.request.urlopen(url, timeout=3) as resp:
                     body = resp.read(4_000_000)
                     if resp.headers.get_content_type().startswith("image/") and len(body) > 2000:
-                        data, src = body, "moode"
+                        data = body
             except (urllib.error.URLError, OSError, ValueError):
                 pass
         with self.art_lock:
             self.art[key] = (data, sniff(data) if data else "", time.time())
             while len(self.art) > ART_CACHE:
                 self.art.popitem(last=False)
-        diag.emit("art", src=src, ms=round((time.monotonic() - t0) * 1000), key=key[-80:], found=bool(data),
-                  bytes=len(data) if data else None)
         return (data, sniff(data)) if data else None
 
     # ------------------------------------------------------------------------------------------ recommender

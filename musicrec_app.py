@@ -27,11 +27,9 @@ import threading
 from http.server import ThreadingHTTPServer
 
 import config
-import diag
 import logsetup
 import moode_helper
 import player as player_mod
-import selfupdate
 import sysmon
 import server
 import taste
@@ -83,8 +81,6 @@ def build(args):
         return False, f"Reload failed: {out.get('error')}"
 
     monitor = sysmon.Sampler(data_dir=str(config.DATA)).start()
-    if diag.enabled_by_env():                                 # the timing record for finding slow spots (diag.py)
-        diag.D.start(sampler=monitor, version=selfupdate.installed())
     webui.HOOKS.update(server=server_info, helper=helper_info, reload=reload_info, learning=state.learning_info,
                        learning_toggle=lambda on: (taste.set_enabled(on), state.refresh_taste()), player=player,
                        sysmon=monitor)
