@@ -5,6 +5,8 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+## 1.0.7 - 2026-12-15
+
 - Changed: tapping the playing bar at the bottom of the other screens opens the Player (its play, previous and next buttons still work as before).
 - Removed: the temporary diagnostics log (`diag.py`, `data/logs/diag-*.log`) and the timing it added to web requests, player
   commands, cover pictures and the helper. The slowdown it was added to find is fixed (cover pictures, 1.0.5). The older files
