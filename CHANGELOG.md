@@ -5,6 +5,7 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+- Phones: the cover shrinks to fit the screen height, so the player down to More / Less like this needs no scrolling.
 - New player page: side menu, large cover, format chips (FLAC, bit depth, sample rate, drive), bigger controls.
 - "Up next, picked for you": the songs the recommender will play, each with a match score and a plain reason.
 - "More like this" and "Less like this" buttons: the recommender learns from them ("less" also skips the song).

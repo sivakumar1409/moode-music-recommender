@@ -335,6 +335,15 @@ def main():
         check(r["n"] == 5 and r["l"] >= 0 and r["r"] <= r["w"] + 1, "five tabs fit the phone's bottom bar")
         pg.set_viewport_size({"width": 1100, "height": 800})
         pg.click("[data-v=player]")
+        # phones: the player down to the More / Less like this buttons needs no scrolling, whatever the screen
+        for w, h in ((390, 844), (360, 740), (375, 667), (430, 932), (412, 915), (360, 640)):
+            pg.set_viewport_size({"width": w, "height": h})
+            pg.evaluate("window.scrollTo(0,0)")
+            m = pg.evaluate("""(()=>{const r=e=>document.querySelector(e).getBoundingClientRect();
+                return {fb:r('#bdislike').bottom, nav:r('nav').top, art:r('#art').width, w:innerWidth, sw:document.documentElement.scrollWidth}})()""")
+            check(m["fb"] <= m["nav"] + 0.5 and m["art"] >= 90 and m["sw"] <= m["w"] + 1,
+                  f"{w}x{h} phone: the player down to 'Less like this' fits above the bottom bar (cover {m['art']:.0f}px)")
+        pg.set_viewport_size({"width": 1100, "height": 800})
         # the player goes away and comes back
         pg.screenshot(path=os.path.join(tempfile.gettempdir(), "player_mobile.png"))
         # Avis Labs brand

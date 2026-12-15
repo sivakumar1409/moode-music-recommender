@@ -238,8 +238,11 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
   main{padding:10px 10px calc(var(--navh) + 84px)}
   #mini{bottom:var(--navh);padding-bottom:8px}
   #toast{bottom:calc(var(--navh) + 78px)}
-  #art{width:min(80vw,40vh)}
-  .title{font-size:23px;margin-top:6px}
+  /* the cover takes what height is left, so the player down to More / Less like this fits without scrolling on any phone */
+  #art{width:clamp(96px,calc(100vh - 540px),80vw);width:clamp(96px,calc(100dvh - 540px),80vw)}
+  .lg{--mh:40px}
+  .hero{gap:10px}
+  .title{font-size:22px;margin-top:2px}
   .transport{width:100%;justify-content:space-between;gap:4px}.transport #bplay{width:68px;height:68px}
   .ctl{margin-top:6px}.vol{max-width:none}
   .fb{margin-top:10px}
