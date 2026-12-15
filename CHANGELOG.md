@@ -5,6 +5,8 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+## 1.0.3 - 2026-12-15
+
 - Temporary diagnostics: a timestamped log, `data/logs/diag-YYYY-MM-DD.log` (one JSON line per entry, 3 days kept), to find what
   makes the page slow or hang. It records every web request with its time, every command to the music player with its time, waits
   for the player's locks, cover pictures (where found, how long), library re-reads, listening events, and every 10 seconds the
