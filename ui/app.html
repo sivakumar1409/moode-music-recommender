@@ -172,7 +172,7 @@ select.fc{color:var(--text);border:1px solid var(--line);font:inherit;font-size:
 .seg button{flex:1}
 .seg button.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 18%,var(--panel2))}
 .empty{color:var(--dim);text-align:center;padding:30px 10px}
-#mini{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--panel);border-top:1px solid var(--line);padding:8px 12px;padding-bottom:max(8px,env(safe-area-inset-bottom));display:none}
+#mini{cursor:pointer;position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--panel);border-top:1px solid var(--line);padding:8px 12px;padding-bottom:max(8px,env(safe-area-inset-bottom));display:none}
 #mini.show{display:block}
 #mini .r{display:flex;align-items:center;gap:10px;max-width:1100px;margin:0 auto}
 #mini .t{flex:1;min-width:0}
@@ -417,7 +417,7 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
 
 <div id="mini">
   <div class="r">
-    <div class="t"><div id="mt" style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div><div class="sub" id="ma" style="font-size:13px"></div></div>
+    <div class="t" role="button" tabindex="0" aria-label="Open the player"><div id="mt" style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div><div class="sub" id="ma" style="font-size:13px"></div></div>
     <button id="mprev" aria-label="Previous"><svg class="ic f" aria-hidden="true"><use href="#i-prev"/></svg></button><button id="mplay" class="primary" aria-label="Play" data-s="play"><svg class="ic f" aria-hidden="true"><use href="#i-play"/></svg></button><button id="mnext" aria-label="Next"><svg class="ic f" aria-hidden="true"><use href="#i-next"/></svg></button>
   </div>
   <div class="p"><i id="mbar"></i></div>
@@ -1135,6 +1135,11 @@ function show(v){
   window.scrollTo(0,0);
 }
 $("tabs").addEventListener("click",e=>{const b=e.target.closest("[data-v]");if(b)show(b.dataset.v)});
+/* the playing bar at the bottom of the other screens opens the Player (its own buttons still play, skip and go back) */
+let miniBtn=false;                                   /* asked before the button's own handler runs: it redraws the icon inside it */
+$("mini").addEventListener("click",e=>{miniBtn=!!e.target.closest("button")},true);
+$("mini").addEventListener("click",()=>{if(!miniBtn)show("player")});
+$("mini").querySelector(".t").addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();show("player")}});
 /* the logo goes to the Player, and the address bar / back button follow the page (the hash used to change without the page changing) */
 $("brand").addEventListener("click",e=>{e.preventDefault();show("player")});
 addEventListener("hashchange",()=>{const v=location.hash.slice(1);if(["player","library","playlists","rec","sys"].includes(v)&&v!==curView)show(v)});
