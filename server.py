@@ -26,6 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 
 import config
+import diag
 import logsetup
 import drives
 import eventlog
@@ -66,6 +67,7 @@ class State:
         return tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in (config.DB_PATH, config.EMB_DB_PATH))
 
     def reload(self, force=False):
+        t0 = time.monotonic()
         sig = self.signature()
         if not force and sig == self.sig:
             return False
@@ -89,6 +91,7 @@ class State:
         with self.lock:
             self.rec, self.index, self.sig, self.loaded_at = rec, index, sig, time.time()
         log.info("loaded %d songs (%s)", len(groups.gid), self.model)
+        diag.emit("reload", songs=len(groups.gid), ms=round((time.monotonic() - t0) * 1000))
         return True
 
     def refresh_taste(self):

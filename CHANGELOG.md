@@ -5,6 +5,14 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+- Temporary diagnostics: a timestamped log, `data/logs/diag-YYYY-MM-DD.log` (one JSON line per entry, 3 days kept), to find what
+  makes the page slow or hang. It records every web request with its time, every command to the music player with its time, waits
+  for the player's locks, cover pictures (where found, how long), library re-reads, listening events, and every 10 seconds the
+  CPU, waiting-for-disk, load, memory, temperature, throttling, busiest programs and this program's own memory and threads.
+  When a request runs over 5 seconds or the program stalls, it also writes what every busy thread is doing. Switch off with
+  `MUSICREC_DIAG=0`. To be removed once the program is stable.
+- Changed: a page that goes away before an answer is finished no longer prints a long error trace in the service log.
+
 ## 1.0.2 - 2026-12-15
 
 - Fixed: a failed update's banner stayed in the System tab for good, even after reloading, checking for updates and a working Update now.

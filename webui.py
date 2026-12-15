@@ -41,6 +41,7 @@ from pathlib import Path
 
 import backup_data
 import config
+import diag
 import drives
 import eventlog
 import logsetup
@@ -485,6 +486,44 @@ refresh();setInterval(refresh,3000);
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
+
+    # ---- timing every request (diag.py) -----------------------------------------------------------------
+    def parse_request(self):
+        ok = super().parse_request()
+        if ok:
+            self._dg = diag.D.begin(self.command, self.path, long=self.path.split("?")[0] == "/api/player/stream")
+        return ok
+
+    def send_response(self, code, message=None):
+        self._dg_status = code
+        super().send_response(code, message)
+
+    def send_header(self, keyword, value):
+        if keyword.lower() == "content-length":
+            try:
+                self._dg_size = int(value)
+            except ValueError:
+                pass
+        super().send_header(keyword, value)
+
+    def handle_one_request(self):
+        """One request, timed. A page that went away before the answer was sent (it closed the tab, or gave up on a
+        slow picture) is normal, so it is written as 'abort' and no longer prints an error trace."""
+        self._dg, self._dg_status, self._dg_size = None, 0, 0
+        status = None
+        try:
+            super().handle_one_request()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
+            status = "abort"
+        except Exception as e:
+            status = "error:" + type(e).__name__
+            raise
+        finally:
+            if self._dg:
+                diag.D.finish(self._dg, getattr(self, "command", "?"), getattr(self, "path", "?"),
+                              status or self._dg_status, self._dg_size)
+                self._dg = None
 
     def _send(self, code, body, ctype="application/json"):
         data = body if isinstance(body, bytes) else (body if isinstance(body, str) else json.dumps(body)).encode()

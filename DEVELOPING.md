@@ -20,6 +20,7 @@ Notes for people working on the code. To install and use the app, see the [READM
 | `export_data.py` | `python export_data.py --out DIR` writes the record as CSV/JSON for offline replay and tuning. |
 | `taste.py` | Learns from `data/plays.sqlite` (skips, finished songs, artists, album folders, time of day) and nudges the scores. |
 | `musicrec_app.py` | The always-on program: recommender + moOde helper + control page in one process (one port, 8780). |
+| `diag.py` | The temporary timing log (`data/logs/diag-*.log`): requests, player commands, locks, covers, machine readings, thread dumps. See its header. Remove when stable. |
 | `server.py`, `moode_helper.py`, `webui.py` | The parts `musicrec_app.py` is made of (the recommender, the helper that keeps 2 songs queued and logs plays to `data/plays.sqlite`, the control page). |
 | `check_install.py`, `install.sh`, `uninstall.sh`, `bin/musicrec`, `deploy/` | Installation on the Pi: see `deploy/README.md`. |
 | `tests/` | Tests of the queue rules and moOde checks against a simulated moOde. |
