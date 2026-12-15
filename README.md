@@ -17,7 +17,7 @@ That is all. It asks no questions and uses these defaults:
 
 - **moOde is on the same Pi**, so it talks to moOde at `localhost`.
 - **Your music** is found automatically on the drives already connected to the Pi (USB disks, NAS shares).
-- **The page** is at `http://<your Pi's address>:8780/`, for example `http://moode.local:8780/`, from any phone or computer.
+- **The page** opens at **`http://deeper.local/`** from any phone or computer on your network (moOde stays at `http://moode.local/`). If that name does not work on your device, use `http://moode.local:8780/`.
 
 The install takes 10 to 25 minutes. When it finishes, open the page. To update later, use **Update now** in the System tab.
 More options and troubleshooting: [`deploy/README.md`](deploy/README.md). Version history: [`CHANGELOG.md`](CHANGELOG.md).

@@ -204,6 +204,30 @@ def check_services():
                None if state == "active" else (f"sudo systemctl enable --now {unit}"))
 
 
+def check_alias():
+    """The address with no port number (http://deeper.local/): the web server rule, then the name announcement."""
+    name = os.environ.get("MUSICREC_ALIAS", "deeper").strip()
+    if not name:
+        return
+    if not shutil.which("nginx"):
+        return report("WARN", f"http://{name}.local/ is not set up: moOde's web server (nginx) was not found",
+                      "the player is still at http://<this Pi>:" + os.environ.get("MUSICREC_PORT", "8780") + "/")
+    try:
+        req = urllib.request.Request("http://127.0.0.1/health", headers={"Host": f"{name}.local"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            ok = b'"ok"' in r.read()
+    except Exception:
+        ok = False
+    report("PASS" if ok else "WARN", f"the web server sends {name}.local to the player" if ok else
+           f"the web server does not send {name}.local to the player",
+           None if ok else "re-run the installer (it rewrites the rule), or: sudo bash deploy/alias.sh setup " + name + " "
+           + os.environ.get("MUSICREC_PORT", "8780"))
+    if shutil.which("systemctl"):
+        state = subprocess.run(["systemctl", "is-active", "musicrec-alias"], capture_output=True, text=True).stdout.strip()
+        report("PASS" if state == "active" else "WARN", f"service musicrec-alias (announces {name}.local): {state}",
+               None if state == "active" else "sudo apt install avahi-utils, then re-run the installer")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--quick", action="store_true")
@@ -223,6 +247,7 @@ def main():
     check_server()
     check_mpd()
     check_services()
+    check_alias()
     print(f"\n{levels.count('PASS')} passed, {levels.count('WARN')} warnings, {levels.count('FAIL')} failed")
     return 1 if "FAIL" in levels else 0
 

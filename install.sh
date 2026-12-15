@@ -15,6 +15,7 @@
 #   --no-auto-drives     only index --library; do not look for other drives (USB disks, NAS shares) that are mounted
 #   --mpd-prefix NAME    the library's folder name inside moOde (e.g. NAS/Music); detected if left empty
 #   --user NAME          Linux user the services run as (default: the user who ran sudo)
+#   --alias NAME         also open the player at http://NAME.local/ with no port number (default: deeper)   --no-alias: skip
 #   --yes                never ask questions, use defaults
 #   --enable-timer       switch the 2-hourly scan/embed timer on even if lots of songs still need embedding
 #   --quick              an update of the code only: no apt, no model download, no scan, no self-check (used by the updater)
@@ -37,6 +38,7 @@ die()  { printf '\n\033[31mERROR: %s\033[0m\n(full log: %s)\n' "$*" "$LOG"; exit
 MUSICREC_AUTO_DRIVES="1"; MUSICREC_MODEL="clap"; MUSICREC_LIBRARY=""; MUSICREC_PORT="8780"; MUSICREC_HOST="0.0.0.0"
 MPD_HOST=""; MPD_PORT="6600"; MPD_PASSWORD=""; MPD_PREFIX=""; MUSICREC_QUEUE_AHEAD="2";
 if [ -f "$ENV_FILE" ]; then set -a; . "$ENV_FILE"; set +a; fi
+: "${MUSICREC_ALIAS=deeper}"          # empty = switched off; an older settings file without the line gets the default
 # settings of an older install (separate server on 8765, local only) -> the all-in-one program's defaults
 [ "$MUSICREC_PORT" != "8765" ] || MUSICREC_PORT="8780"
 [ "$MUSICREC_HOST" != "127.0.0.1" ] || MUSICREC_HOST="0.0.0.0"
@@ -51,6 +53,8 @@ while [ $# -gt 0 ]; do
     --mpd-password) MPD_PASSWORD="$2"; shift 2 ;;
     --mpd-prefix) MPD_PREFIX="$2"; PREFIX_GIVEN=1; shift 2 ;;
     --user) RUN_USER="$2"; shift 2 ;;
+    --alias) MUSICREC_ALIAS="$2"; shift 2 ;;
+    --no-alias) MUSICREC_ALIAS=""; shift ;;
     --yes) YES=1; shift ;;
     --quick) QUICK=1; shift ;;
     --enable-timer) ENABLE_TIMER=1; shift ;;
@@ -200,10 +204,11 @@ MPD_PASSWORD="$MPD_PASSWORD"
 MPD_PREFIX="$MPD_PREFIX"
 MUSICREC_QUEUE_AHEAD="$MUSICREC_QUEUE_AHEAD"
 MUSICREC_AUTO_DRIVES="$MUSICREC_AUTO_DRIVES"
+MUSICREC_ALIAS="$MUSICREC_ALIAS"
 EOF
 chown "$RUN_USER" "$ENV_FILE" 2>/dev/null || true
 umask 022
-chmod +x "$PROJECT/install.sh" "$PROJECT/uninstall.sh" "$PROJECT/bin/musicrec" "$PROJECT/deploy/selfupdate.sh" 2>/dev/null || true
+chmod +x "$PROJECT/deploy/alias.sh" "$PROJECT/deploy/alias-publish.sh" "$PROJECT/install.sh" "$PROJECT/uninstall.sh" "$PROJECT/bin/musicrec" "$PROJECT/deploy/selfupdate.sh" 2>/dev/null || true
 
 # ---------------------------------------------------------------- 7. services
 say "7/8  Services"
@@ -239,6 +244,16 @@ SUDO
   systemctl restart musicrec.service                   # also picks up changed settings on a re-install
   [ -n "$MPD_HOST" ] || echo "no moOde address given: the helper is off (recommender and control page still run). Later: set MPD_HOST in musicrec.env, then: sudo systemctl restart musicrec"
 
+  # the address with no port number (http://deeper.local/): a separate nginx site file + a name announcement
+  if [ -n "$MUSICREC_ALIAS" ]; then
+    echo "setting up http://$MUSICREC_ALIAS.local/ ..."
+    APTFLAG=""; { [ "$SKIP_APT" = 1 ] || [ "$QUICK" = 1 ]; } || APTFLAG="--apt"
+    ALIAS_SYSTEMD_DIR="$SYSTEMD_DIR" bash "$PROJECT/deploy/alias.sh" setup "$MUSICREC_ALIAS" "$MUSICREC_PORT" $APTFLAG \
+      || warn "could not set up http://$MUSICREC_ALIAS.local/ (the player still works at port $MUSICREC_PORT)"
+  else
+    bash "$PROJECT/deploy/alias.sh" remove >/dev/null 2>&1 || true
+  fi
+
   # the 2-hourly timer: only switch it on by itself when little is waiting; a first full run on a Pi takes days
   if [ "$QUICK" = 1 ]; then
     echo "quick update: the 2-hourly timer is left as it was"
@@ -266,7 +281,7 @@ say "Done"
 cat <<EOF
 Your data:           $DATA_DIR  (kept on reinstall; download it from the control page, or: musicrec backup)
 Everyday commands:   musicrec status | musicrec logs | musicrec recent | musicrec check
-Control page:        http://$(hostname).local:$MUSICREC_PORT   (status, start/stop embedding)
+Player page:         ${MUSICREC_ALIAS:+http://$MUSICREC_ALIAS.local/   or }http://$(hostname).local:$MUSICREC_PORT
 Settings:            $ENV_FILE
 Embeddings so far:   $EMB_N songs
 EOF

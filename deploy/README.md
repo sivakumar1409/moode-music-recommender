@@ -137,6 +137,20 @@ sudo bash uninstall.sh            # removes the services, keeps your data
 sudo bash uninstall.sh --purge    # also removes the Python environment, the model and the settings
 ```
 
+## The address with no port number (deeper.local)
+
+The installer also makes the player open at `http://deeper.local/`. It adds two small things, and changes nothing of moOde's:
+
+- a separate nginx site file (`musicrec-alias.conf`, next to moOde's own in `/etc/nginx/sites-enabled/`) that sends requests
+  for `deeper.local` on port 80 to the player on 8780; every other name still reaches moOde. It is tested with `nginx -t`
+  first and taken back if nginx refuses it;
+- a service `musicrec-alias` that announces `deeper.local` on the network with the Pi's current address (needs
+  `avahi-utils`, which the installer adds).
+
+Options: `--alias NAME` for another name, `--no-alias` to skip. Everything is removed by `sudo bash deploy/alias.sh remove`
+(also done by `uninstall.sh`). `musicrec check` tests both parts. `.local` names do not work on every device (some Android
+browsers); `http://<pi>:8780/` always works. If a moOde update rewrites its nginx setup, run the installer again.
+
 ## Control page
 
 `http://<pi>.local:8780` (next to moOde's own page) shows whether the program, the helper and the embedder are

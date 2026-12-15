@@ -10,6 +10,7 @@ for u in musicrec.service musicrec-ui.service musicrec-helper.service musicrec-s
   systemctl disable --now "$u" 2>/dev/null || true
   rm -f "$SYSTEMD_DIR/$u"
 done
+bash "$PROJECT/deploy/alias.sh" remove >/dev/null 2>&1 || true      # the address with no port number
 systemctl daemon-reload
 rm -f /usr/local/bin/musicrec /etc/sudoers.d/musicrec /etc/sudoers.d/musicrec-ui
 echo "services removed."

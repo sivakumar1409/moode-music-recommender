@@ -1,0 +1,12 @@
+[Unit]
+Description=Announces @NAME@.local for the Deeper moOde player page
+After=network-online.target avahi-daemon.service
+Wants=network-online.target avahi-daemon.service
+
+[Service]
+ExecStart=/bin/bash @PROJECT@/deploy/alias-publish.sh @NAME@
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
