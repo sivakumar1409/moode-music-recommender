@@ -208,6 +208,7 @@ def main():
     s = su.status()
     check(s["update_available"] is True and s["installed"] == "1.0.0" and "ref" not in s, "a newer release: an update is available")
     fake.update(tag="v1.0.0", version="1.0.0")
+    check(abs(su.status()["now"] - time.time()) < 5, "the status carries this machine's time (the page judges how old the last run is with it)")
     check(su.status()["update_available"] is False, "same version: up to date")
     fake.update(tag="v0.9.0", version="0.9.0")
     check(su.status()["update_available"] is False, "an older release is not an update")

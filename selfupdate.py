@@ -70,6 +70,7 @@ def status(refresh=False):
         "update_available": None if not new else (True if inst is None else versioning.is_newer(new, inst)),
         "running": bool(last and "ok" not in last),
         "last": last,
+        "now": time.time(),                                  # this machine's clock, so the page judges how old "last" is without trusting its own clock
         "supported": bool(SYSTEMCTL) and os.path.isdir("/run/systemd/system"),
     }
 

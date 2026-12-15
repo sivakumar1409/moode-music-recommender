@@ -5,6 +5,9 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+- Fixed: a failed update's banner stayed in the System tab for good, even after reloading, checking for updates and a working Update now.
+  It now shows for half an hour after the failure, has a Dismiss button, and is hidden once the installed version has changed.
+
 ## 1.0.1 - 2026-12-15
 
 - Fixed: clicking the Listen Deeper logo only changed the address to `#player`; now it opens the Player. Typing a page's address

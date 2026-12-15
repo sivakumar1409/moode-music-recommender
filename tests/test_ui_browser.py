@@ -506,6 +506,22 @@ def main():
         pg.click("#updask"); pg.click("#updgo")
         pg.wait_for_function("document.getElementById('upd').innerText.includes('last update failed')", timeout=8000)
         check("previous version was restored" in pg.inner_text("#upd") and pg.locator("#updask").count() == 1, "a failed update is reported with the reason, and can be retried")
+        check(pg.locator("#upddismiss").count() == 1, "the failure banner can be dismissed")
+        pg.click("#upddismiss")
+        check("last update failed" not in pg.inner_text("#upd") and pg.locator("#updask").count() == 1, "dismissing it hides the banner")
+        pg.reload(); pg.wait_for_selector("#updask", timeout=8000)
+        check("last update failed" not in pg.inner_text("#upd"), "and it stays hidden after the page is reloaded")
+        def failure(age, frm="1.0.0", why="old trouble"):
+            sf.write_text(json.dumps({"phase": "failed", "message": why, "from": frm, "to": newver, "started": time.time() - age,
+                                      "updated": time.time() - age, "ok": False}))
+            pg.reload(); pg.wait_for_selector("#updask", timeout=8000)
+        failure(60, why="fresh trouble")
+        check("fresh trouble" in pg.inner_text("#upd"), "a new failure is shown (also after a reload)")
+        failure(7200)
+        check("old trouble" not in pg.inner_text("#upd") and "last update failed" not in pg.inner_text("#upd"),
+              "a failure from two hours ago is history: no banner next to a working Update now")
+        failure(60, frm="0.9.0", why="from another version")
+        check("another version" not in pg.inner_text("#upd"), "a failure from before the installed version changed is not shown")
         # refused (for example the embedder is running)
         sf.unlink()
         su.start = lambda embedder_running=False: (False, "The embedder is running. Stop it (or wait until it finishes) and then update.")
