@@ -7,8 +7,10 @@ Disconnecting uses moOde's own call, the one behind the overlay's Disconnect but
 (POST command/renderer.php?cmd=disconnect_renderer, job=<service>): it restarts that renderer's service, which
 ends the phone's session, and moOde resumes its own playback afterwards if its settings say so.
 
-Only session based renderers are offered a Disconnect. For Squeezelite, Plexamp and the multiroom receiver the
-same call switches the service off for good, which is not something to do from a button here.
+Only these are offered a Disconnect: AirPlay, Spotify Connect, Qobuz Connect (restart the service), Bluetooth (moOde's
+bt_disconnect job: the paired device is disconnected, not unpaired) and RoonBridge (rbrestart). For Squeezelite,
+Plexamp and the multiroom receiver the same call switches the service off for good, which is not something to do from
+a button here.
 """
 import logging
 import os
@@ -29,8 +31,8 @@ KINDS = [
     ("aplactive", "airplay", "AirPlay", "airplaysvc"),
     ("spotactive", "spotify", "Spotify Connect", "spotifysvc"),
     ("qbzactive", "qobuz", "Qobuz Connect", "qobuzsvc"),
-    ("btactive", "bluetooth", "Bluetooth", None),
-    ("rbactive", "roonbridge", "RoonBridge", None),
+    ("btactive", "bluetooth", "Bluetooth", "bt_disconnect"),        # moOde's own job: disconnects the device (not 'btsvc', which renames it)
+    ("rbactive", "roonbridge", "RoonBridge", "rbrestart"),          # restarts RoonBridge and resumes MPD if moOde is set to
     ("slactive", "squeezelite", "Squeezelite", None),
     ("paactive", "plexamp", "Plexamp", None),
     ("inpactive", "input", "Audio input", None),

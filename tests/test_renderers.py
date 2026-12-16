@@ -72,7 +72,7 @@ def main():
     check(r.status() == {"active": True, "kind": "airplay", "name": "AirPlay", "can_disconnect": True}, "AirPlay flag: AirPlay, can be disconnected")
     setflag(db, "aplactive", "0")
     for flag, kind, name, can in (("spotactive", "spotify", "Spotify Connect", True), ("qbzactive", "qobuz", "Qobuz Connect", True),
-                                  ("btactive", "bluetooth", "Bluetooth", False), ("rbactive", "roonbridge", "RoonBridge", False),
+                                  ("btactive", "bluetooth", "Bluetooth", True), ("rbactive", "roonbridge", "RoonBridge", True),
                                   ("slactive", "squeezelite", "Squeezelite", False), ("paactive", "plexamp", "Plexamp", False),
                                   ("inpactive", "input", "Audio input", False), ("rxactive", "multiroom", "Multiroom receiver", False)):
         setflag(db, flag, "1")
@@ -120,8 +120,12 @@ def main():
     check(FakeMoode.calls[-1][1] == {"job": ["spotifysvc"]}, "Spotify Connect: its service")
     d.disconnect("qobuz")
     check(FakeMoode.calls[-1][1] == {"job": ["qobuzsvc"]}, "Qobuz Connect: its service")
+    d.disconnect("bluetooth")
+    check(FakeMoode.calls[-1][1] == {"job": ["bt_disconnect"]}, "Bluetooth: moOde's bt_disconnect job (never 'btsvc', which would rename the device)")
+    d.disconnect("roonbridge")
+    check(FakeMoode.calls[-1][1] == {"job": ["rbrestart"]}, "RoonBridge: its restart job")
     n = len(FakeMoode.calls)
-    for kind in ("squeezelite", "plexamp", "multiroom", "bluetooth", "roonbridge", "input", "nonsense", ""):
+    for kind in ("squeezelite", "plexamp", "multiroom", "input", "nonsense", ""):
         try:
             d.disconnect(kind)
             check(False, f"{kind!r} must be refused")
