@@ -222,6 +222,7 @@ class Helper:
         self.c = None
         self.cur = None                                  # the song being tracked for the play log
         self.history = collections.deque(maxlen=HISTORY) # library songs played recently, oldest first
+        self.renderer_active = None                      # callable: is a phone (AirPlay, Spotify ...) streaming through moOde?
         self.added_ids = collections.deque(maxlen=200)   # MPD song ids that WE queued
         self.retry_after = 0.0
         self.warned = set()
@@ -415,7 +416,7 @@ class Helper:
         state = st.get("state")
         playing = state in ("play", "pause") and st.get("songid") is not None
         self.track_playback(st, playing)
-        if playing:
+        if playing and not (self.renderer_active and self.renderer_active()):    # a phone is streaming: leave the queue alone
             self.ensure_ahead(st)
 
     # ---- play log ---------------------------------------------------------------------------------------

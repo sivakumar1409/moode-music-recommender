@@ -272,6 +272,15 @@ def main():
     settle()
     check(len(mpd.queue) == 1, "nothing added in MPD random mode")
     mpd.random = "0"
+    streaming = [True]
+    helper.renderer_active = lambda: streaming[0]       # a phone is streaming through moOde while MPD says "play"
+    mpd.reset([f"{PREFIX}/{reps[30][0]}"])
+    mpd.play(0)
+    settle()
+    check(len(mpd.queue) == 1, "nothing added while a renderer (AirPlay, Spotify ...) is streaming")
+    streaming[0] = False
+    wait_for(lambda: len(mpd.queue) == 3, "and the usual top-up as soon as it ends")
+    helper.renderer_active = None
 
     print("a suggestion MPD does not have")
     code, top = post("/next", {"context": [start[1]], "k": 1})

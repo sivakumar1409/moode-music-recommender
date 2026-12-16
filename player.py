@@ -34,6 +34,7 @@ from collections import OrderedDict
 from mpd import CommandError, ConnectionError as MPDConnectionError, MPDClient
 
 import covers
+import renderers as renderers_mod
 
 log = logging.getLogger("musicrec.player")
 
@@ -139,10 +140,12 @@ class Hub:
 
 class Player:
     def __init__(self, host, port=6600, password="", pathmap=None, suggest=None, rec_ids=None, moode_web=None,
-                 client_factory=None, helper=None, starter=None):
+                 client_factory=None, helper=None, starter=None, renderers=None):
         self.host, self.port, self.password = host, int(port), password or ""
         self.pathmap = pathmap
         self.starter = starter                       # state.starter(exclude) -> (code, body): a first song when nothing is queued
+        self.renderers = renderers or renderers_mod.Renderers(base_url=(f"http://{host}" if host else ""))   # AirPlay, Spotify ... streaming now?
+        self._rend_seen = None
         self.suggest = suggest                       # state.suggest(context, k, exclude, source) -> (code, body)
         self.rec_ids = rec_ids or (lambda: set())    # MPD song ids that the recommender queued
         self.helper = helper                         # moode_helper.Helper: feedback, auto-queue switch, scores
@@ -214,6 +217,24 @@ class Player:
 
     def start(self):
         threading.Thread(target=self._idle_loop, name="player-idle", daemon=True).start()
+        threading.Thread(target=self._renderer_loop, name="player-renderer", daemon=True).start()
+
+    def _renderer_loop(self):
+        """moOde's renderer flags change without MPD noticing: look every couple of seconds, and push the state to the
+        page when a renderer starts or ends."""
+        while not self.stop.is_set():
+            self._renderer_tick()
+            self.stop.wait(2.0 if self.renderers.known is not False else 30.0)
+
+    def _renderer_tick(self):
+        try:
+            cur = self.renderers.status()
+            key = (cur.get("active"), cur.get("kind"))
+            if self._rend_seen is not None and key != self._rend_seen and self.connected:
+                self.hub.publish("status", self.state())
+            self._rend_seen = key
+        except Exception as e:                                    # never let a look at the flags stop anything
+            log.debug("renderer check skipped: %s", e)
 
     def _idle_loop(self):
         backoff = 1
@@ -267,6 +288,7 @@ class Player:
             "length": int(st.get("playlistlength", 0)), "version": st.get("playlist"), "audio": st.get("audio", ""),
             "bitrate": st.get("bitrate", ""), "updating": "updating_db" in st,
             "song": song_dict(cur) if cur else None,
+            "renderer": self.renderers.status(),
         }
         if out["song"] and out["duration"]:
             out["song"]["duration"] = out["duration"]
@@ -286,10 +308,15 @@ class Player:
     def command(self, b):
         cmd = b.get("cmd")
         started = {}
+        rend = self.renderers.status() if cmd in ("play", "toggle", "volume") else {}
+        if rend.get("active") and cmd == "volume":
+            raise PlayerError(f"{rend['name']} is streaming: the volume is set on the sending device.", 409)
         def run(c):
             if cmd in ("play", "toggle"):
                 st = c.status()
                 if st.get("state") not in ("play", "pause") and int(st.get("playlistlength", 0) or 0) == 0:
+                    if rend.get("active"):                     # do not talk over a phone's stream with a random pick
+                        raise PlayerError(f"{rend['name']} is streaming. Disconnect it first, or stop it on the sending device.", 409)
                     started.update(self._start_something(c))          # nothing is queued: pick a song instead of doing nothing
                     return
             if cmd == "play":
@@ -341,6 +368,20 @@ class Player:
             c.playid(int(new["id"] if isinstance(new, dict) else new))
             return {"title": t["title"], "artist": t["artist"], "how": out.get("how", "random")}
         raise PlayerError("The queue is empty, and the player has none of the songs picked to start with.", 404)
+
+    def renderer_action(self, b):
+        if b.get("action") != "disconnect":
+            raise PlayerError("unknown renderer action")
+        cur = self.renderers.status(fresh=True)
+        if not cur.get("active"):
+            raise PlayerError("No renderer is streaming now.", 409)
+        if not cur.get("can_disconnect"):
+            raise PlayerError(f"{cur['name']} cannot be disconnected from here. Stop it on the sending device.", 400)
+        try:
+            self.renderers.disconnect(cur["kind"])
+        except renderers_mod.DisconnectError as e:
+            raise PlayerError(str(e), e.code)
+        return {"ok": True}
 
     def queue_action(self, b):
         action, uris, ids = b.get("action"), [u for u in as_list(b.get("uris")) if isinstance(u, str) and u], as_list(b.get("ids"))
@@ -716,6 +757,8 @@ def handle(player, method, path, query, body):
                 return 200, player.feedback(body), "application/json"
             if path == "auto":
                 return 200, player.auto(body), "application/json"
+            if path == "renderer":
+                return 200, player.renderer_action(body), "application/json"
         return 404, {"message": "not found"}, "application/json"
     except PlayerError as e:
         return e.code, {"message": str(e)}, "application/json"

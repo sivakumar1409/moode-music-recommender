@@ -47,7 +47,7 @@ NOTES="$(awk '/^## Unreleased/{f=1;next} /^## /{f=0} f' CHANGELOG.md | sed -e :a
 if [ "$TESTS" = 1 ]; then
   echo "Running the tests ..."
   export MUSICREC_DATA="$PWD/data" MUSICREC_AUTO_DRIVES=0
-  for t in test_selfupdate test_release test_app test_player test_update_playback test_sysmon test_covers test_starter; do
+  for t in test_selfupdate test_release test_app test_player test_update_playback test_sysmon test_covers test_starter test_renderers; do
     python3 "tests/$t.py" >/tmp/release-$t.log 2>&1 || { echo "FAILED: tests/$t.py (see /tmp/release-$t.log). Nothing was changed." >&2; exit 1; }
     echo "  ok  $t"
   done

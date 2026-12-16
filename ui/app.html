@@ -216,6 +216,13 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
 .proc{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}.proc:last-child{border:0}.proc span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.proc span:last-child{font-family:var(--mono);font-size:13px;color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums}
 .meter{height:8px;border-radius:4px;background:var(--panel2);overflow:hidden;margin-top:8px}.meter b{display:block;height:100%;background:var(--accent);transition:width .4s}
 .nodata{color:var(--dim);font-size:13px}
+.rend{display:flex;align-items:center;gap:14px;margin:0 0 16px;padding:12px 16px;background:var(--panel);border:1px solid var(--brass);border-radius:14px}
+.rend[hidden]{display:none}
+.rdot{width:10px;height:10px;border-radius:50%;background:var(--accent);flex:none;box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 22%,transparent)}
+.rtx{flex:1;min-width:0;font-size:15px}.rtx .nodata{margin-top:2px}
+.rbtn{font:inherit;font-size:14px;min-height:40px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--text);cursor:pointer;flex:none}
+.rbtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#vol:disabled{opacity:.45}
 #foot{margin:28px 0 4px;text-align:center;color:var(--dim);font-size:12px}
 .upd-badge{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;border:1px solid var(--line);margin-left:8px;vertical-align:1px}
 .upd-badge.ok{color:var(--ok);border-color:var(--ok)}.upd-badge.new{color:var(--accent);border-color:var(--accent)}
@@ -337,6 +344,7 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
       <label class="sbox sm"><svg class="ic" aria-hidden="true"><use href="#i-lib"/></svg><input type="search" id="gq" placeholder="Search songs, albums, artists, folders" autocomplete="off" aria-label="Search the library"><span class="kbd" aria-hidden="true">/</span></label>
       <span class="conn" id="conntext">Connecting…</span>
     </div>
+    <div class="rend" id="rend" hidden role="status"><span class="rdot" aria-hidden="true"></span><div class="rtx"><b id="rname">AirPlay</b> is streaming<div class="nodata" id="rsub"></div></div><button type="button" class="rbtn" id="rdis">Disconnect</button></div>
     <div class="grid hero">
       <img id="art" class="noart" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
       <div class="info">
@@ -510,6 +518,21 @@ function failBox(el,retry){el.innerHTML='<div class="empty">Could not load this.
 
 /* ---------------------------------------------------------------- state */
 let S=null,Sat=0,queue=[],queueLoaded=false,seeking=false,artUri=null,showAll=false;
+/* a phone or computer streaming through moOde (AirPlay, Spotify Connect ...): say so, and offer to disconnect it */
+function renderRend(r){
+  const on=!!(r&&r.active);
+  $("rend").hidden=!on;
+  $("vol").disabled=on;$("vol").title=on?"The volume is set on the sending device":"";
+  if(!on)return;
+  $("rname").textContent=r.name;
+  $("rdis").hidden=!r.can_disconnect;
+  $("rsub").textContent=r.can_disconnect?"Playback and volume are controlled on the sending device.":"Stop it on the sending device: playback and volume are controlled there.";
+}
+$("rdis").onclick=()=>{
+  const n=$("rname").textContent||"the stream";
+  sheet("Disconnect "+n+"?",[{t:"Disconnect",danger:true,f:()=>{toast("Disconnecting…",false,true);api("renderer",{action:"disconnect"}).then(()=>setTimeout(hideToast,1500)).catch(()=>{})}}],
+    '<p class="nodata" style="margin:0 0 10px">The sending device is cut off. It can connect again at any time.</p>');
+};
 function applyState(st){
   if(!st||st.connected===false){return}
   if(S&&st.ts&&S.ts&&st.ts<S.ts)return;                      /* a slow, older answer must not overwrite a newer pushed state */
@@ -530,6 +553,7 @@ function applyState(st){
   const hasVol=st.volume!=null;
   $("volrow").style.display=hasVol?"flex":"none";$("fixedvol").style.display=hasVol?"none":"flex";
   if(hasVol&&!volDrag){$("vol").value=st.volume;$("vnum").textContent=st.volume}
+  renderRend(st.renderer);
   const uri=so?so.uri:null;
   if(uri!==artUri){artUri=uri;setArt(uri);mediaSession(so)}
   document.title=(so?(playing?"▶ ":"")+so.title+" — "+so.artist:"Deeper moOde · Listen Deeper by Avis Labs");

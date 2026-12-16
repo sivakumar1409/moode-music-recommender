@@ -349,6 +349,51 @@ def main():
         pl.command({"cmd": "stop"})
         pl.queue_action({"action": "clear"})
         pg.wait_for_function("document.getElementById('bplay').dataset.s==='play'")
+        # a phone streaming through moOde: the card, no volume slider, Disconnect with a confirmation
+        class FakeRend:
+            known = True
+            def __init__(self):
+                self.s, self.calls = {"active": False}, []
+            def status(self, fresh=False):
+                return dict(self.s)
+            def active(self):
+                return bool(self.s.get("active"))
+            def disconnect(self, kind):
+                self.calls.append(kind)
+        fr = FakeRend()
+        pl.renderers = fr
+        pl._renderer_tick()
+        check(not pg.is_visible("#rend") and not pg.is_disabled("#vol"), "nothing streaming: no card, the volume slider works")
+        fr.s = {"active": True, "kind": "airplay", "name": "AirPlay", "can_disconnect": True}
+        pl._renderer_tick()
+        pg.wait_for_selector("#rend", state="visible", timeout=4000)
+        check("AirPlay" in pg.inner_text("#rend") and "streaming" in pg.inner_text("#rend"), "a stream starting shows the card with its name")
+        check(pg.is_disabled("#vol"), "the volume slider is disabled while it streams")
+        check(pg.is_visible("#rdis"), "and a Disconnect button is offered")
+        pg.click("#rdis")
+        pg.wait_for_selector("#sheet button.danger", state="visible", timeout=2000)
+        check("Disconnect AirPlay?" in pg.inner_text("#sheet") and not fr.calls, "Disconnect asks first and does nothing yet")
+        pg.click("#sheetbg", position={"x": 5, "y": 5})
+        pg.wait_for_function("getComputedStyle(document.getElementById('sheet')).display==='none'", timeout=2000)
+        check(not fr.calls, "dismissing the question disconnects nothing")
+        pg.click("#rdis")
+        pg.click("#sheet button.danger")
+        pg.wait_for_function("true")
+        for _ in range(40):
+            if fr.calls:
+                break
+            pg.wait_for_timeout(50)
+        check(fr.calls == ["airplay"], "confirming asks moOde to disconnect AirPlay")
+        fr.s = {"active": True, "kind": "squeezelite", "name": "Squeezelite", "can_disconnect": False}
+        pl._renderer_tick()
+        pg.wait_for_function("document.getElementById('rname').textContent==='Squeezelite'", timeout=4000)
+        check(not pg.is_visible("#rdis"), "a renderer that cannot be disconnected from here has no Disconnect button")
+        fr.s = {"active": False}
+        pl._renderer_tick()
+        pg.wait_for_selector("#rend", state="hidden", timeout=4000)
+        check(not pg.is_disabled("#vol"), "when the stream ends the card goes and the volume slider is back")
+        pl.renderers = type(fr)()
+        pl._rend_seen = None
         # system monitor
         pg.set_viewport_size({"width": 1100, "height": 800})
         pg.wait_for_function("!document.getElementById('chip').hidden", timeout=6000)

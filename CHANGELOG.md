@@ -5,6 +5,11 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+### Added
+- When someone streams to moOde (AirPlay, Spotify Connect, Qobuz Connect, Bluetooth and the others), the Player page says so: "AirPlay is streaming". It reads the same "renderer active" flags that moOde's own overlay is drawn from, so it needs no setting. For AirPlay, Spotify Connect and Qobuz Connect there is a **Disconnect** button (it asks first), which does what moOde's own Disconnect button does: it restarts that renderer, which ends the phone's session. Squeezelite, Plexamp and the multiroom receiver are not offered it, because in moOde that same call switches the service off for good.
+- While a renderer streams, the volume slider is disabled (moOde fixes its volume at 0 dB and the volume is set on the sending device), and pressing Play with an empty queue does not start a random song over the stream. The recommender's auto-queue also leaves the queue alone.
+- Song title, artist and cover are not shown for these streams: on moOde 10.3.7 the metadata files for AirPlay stay empty.
+
 ## 1.0.8 - 2026-12-16
 
 ### Fixed

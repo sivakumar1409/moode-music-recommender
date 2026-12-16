@@ -61,6 +61,8 @@ def build(args):
         player = player_mod.Player(args.mpd_host, args.mpd_port, args.mpd_password,
                                    pathmap=moode_helper.PathMap(args.mpd_prefix), suggest=state.suggest, starter=state.starter,
                                    rec_ids=(lambda: helper.added_ids) if helper else None, helper=helper)
+        if helper is not None:
+            helper.renderer_active = player.renderers.active
         player.start()
 
     def server_info():
