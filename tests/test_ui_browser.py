@@ -595,6 +595,30 @@ def main():
         check(cp.is_enabled("#go"), "it only enables after 'I understand'")
         cp.uncheck("#force")
         check(not cp.is_visible("#fw") and not cp.is_checked("#ack") and cp.is_enabled("#go"), "unticking clears the warning and the tick")
+        # control page: saved playlists as taste
+        pls = {"items": [{"name": "best recordings", "songs": 42, "entries": 42, "streams": 0, "on": True},
+                         {"name": "Default Playlist", "songs": 0, "entries": 28, "streams": 3, "on": False},
+                         {"name": "mid hits", "songs": 13, "entries": 13, "streams": 0, "on": False}], "loading": False}
+        flips = []
+        webui.HOOKS["playlists"] = lambda: pls
+        webui.HOOKS["playlist_toggle"] = lambda name, on: (flips.append((name, on)), (True, f"'{name}' toggled"))[1]
+        cp.reload()
+        cp.wait_for_selector("#pls input[type=checkbox]")
+        check(cp.locator("#pls input").count() == 3 and "best recordings" in cp.inner_text("#pls")
+              and "42 songs" in cp.inner_text("#pls") and "3 radio" in cp.inner_text("#pls"),
+              "the Recommender page lists every playlist with its song count and radio entries")
+        check([cp.locator("#pls input").nth(i).is_checked() for i in range(3)] == [True, False, False],
+              "the ticks show which playlists count as your taste")
+        check(cp.locator("#pls input").nth(1).is_disabled(), "a playlist with no songs in the library cannot be ticked")
+        cp.locator("#pls input").nth(2).check()
+        cp.wait_for_function("document.getElementById('plmsg').innerText.includes('toggled')")
+        check(flips == [("mid hits", True)], "ticking a playlist tells the recommender at once")
+        cp.set_viewport_size({"width": 360, "height": 800})
+        check(cp.evaluate("document.documentElement.scrollWidth<=document.documentElement.clientWidth+1"), "the playlist card fits a phone")
+        webui.HOOKS["playlists"] = lambda: None
+        cp.reload()
+        cp.wait_for_function("document.getElementById('pls').innerText.includes('Not available')")
+        check(True, "without a player the card says it is not available")
         errs[:] = [e for e in errs if "status of 409" not in e]       # the refusal we provoked on purpose
         b.close()
     check(not errs, "no errors in the browser console" + (": " + "; ".join(errs[:3]) if errs else ""))

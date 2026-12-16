@@ -44,6 +44,7 @@ class FakeMPD:
         self.next_id = 100
         self.pos, self.state, self.elapsed, self.duration, self.random = 0, "stop", 0.0, 200.0, "0"
         self.version, self.volume, self.repeat = 1, 50, "0"
+        self.playlists = {}                # saved playlists: name -> [uri]
 
     def touch(self):
         """Tell clients the queue changed (MPD's playlist version), as it does when anyone edits the queue."""
@@ -123,6 +124,11 @@ def serve_mpd(mpd):
                         out = [("file", q) for q in sorted(mpd.known) if os.path.dirname(q) == d]
                     elif cmd == "search":                      # search file "text": substring match on the whole path
                         out = [("file", q) for q in sorted(mpd.known) if args[1].lower() in q.lower()]
+                    elif cmd == "listplaylists":
+                        for n in sorted(mpd.playlists):
+                            out += [("playlist", n), ("Last-Modified", "2026-01-01T00:00:00Z")]
+                    elif cmd == "listplaylistinfo" and args and args[0] in mpd.playlists:
+                        out = [("file", u) for u in mpd.playlists[args[0]]]
                     elif cmd == "password" or cmd == "ping":
                         out = []
                     elif cmd == "close":

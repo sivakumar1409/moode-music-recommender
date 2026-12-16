@@ -32,6 +32,7 @@ import moode_helper
 import player as player_mod
 import sysmon
 import server
+import playlists
 import taste
 import webui
 
@@ -42,6 +43,9 @@ def build(args):
     """Create the recommender state, the helper thread (if MPD_HOST is set) and the HTTP server. Returns
     (http server, state, helper or None); nothing is started except the helper and reload threads."""
     state = server.State(args.model)
+    if args.mpd_host:                                         # saved playlists count as taste (read-only)
+        state.playlist_src = playlists.Source(args.mpd_host, args.mpd_port, args.mpd_password,
+                                              moode_helper.PathMap(args.mpd_prefix))
     try:
         state.reload(force=True)
     except Exception as e:                                    # still start: the embedder may fill the database later
@@ -83,6 +87,7 @@ def build(args):
     monitor = sysmon.Sampler(data_dir=str(config.DATA)).start()
     webui.HOOKS.update(server=server_info, helper=helper_info, reload=reload_info, learning=state.learning_info,
                        learning_toggle=lambda on: (taste.set_enabled(on), state.refresh_taste()), player=player,
+                       playlists=state.playlist_list, playlist_toggle=state.set_playlist,
                        sysmon=monitor)
 
     class Handler(webui.Handler):

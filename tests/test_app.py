@@ -210,6 +210,30 @@ def main():
     call("/api/learning", {"enabled": True}, {"X-Requested-With": "musicrec-ui"})
     check(float(state.rec.bias[row]) < -0.2, "and back on")
 
+    print("saved playlists as taste")
+    pl_songs = [reps[610 + k][0] for k in range(5)]
+    mpd.playlists = {"My best": [f"{t.PREFIX}/{r}" for r in pl_songs] + ["http://radio.example/stream"],
+                     "Default Playlist": ["http://radio.example/stream"]}
+    state.playlist_src.get(force=True)
+    code, body = call("/api/status")
+    pls = json.loads(body)["playlists"]
+    check([(i["name"], i["songs"], i["streams"], i["on"]) for i in pls["items"]] ==
+          [("Default Playlist", 0, 1, False), ("My best", 5, 1, True)],
+          "the control page lists the saved playlists: songs in the library, radio entries, which count")
+    prow = state.index[pl_songs[0]]
+    hdr = {"X-Requested-With": "musicrec-ui"}
+    code, body = call("/api/playlists", {"name": "My best", "on": False}, hdr)
+    check(json.loads(body)["ok"], "a playlist can be switched off from the page")
+    off_bias = float(state.rec.bias[prow])
+    code, body = call("/api/playlists", {"name": "My best", "on": True}, hdr)
+    check(json.loads(body)["ok"] and float(state.rec.bias[prow]) >= off_bias + 0.015,
+          "and on again: its songs are lifted at once, no restart")
+    code, body = call("/api/playlists", {"name": "no such list", "on": True}, hdr)
+    check(not json.loads(body)["ok"], "an unknown playlist is refused")
+    code, body = call("/api/playlists", {"name": "My best", "on": False})
+    check(code in (400, 403), "switching needs the page's header like every other change")
+    call("/api/playlists", {"name": "My best", "on": True}, hdr)
+
     print("reload from the page")
     code, body = call("/api/reload", {}, {"X-Requested-With": "musicrec-ui"})
     check(code == 200 and json.loads(body)["ok"], "the page's reload button works in-process")

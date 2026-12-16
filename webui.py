@@ -248,7 +248,7 @@ ASSETS = {"/favicon.ico": ("icons/favicon.ico", "image/x-icon"), "/favicon.svg":
           "/icon-192.png": ("icons/icon-192.png", "image/png"), "/icon-512.png": ("icons/icon-512.png", "image/png"),
           "/maskable-512.png": ("icons/maskable-512.png", "image/png"), "/site.webmanifest": ("site.webmanifest", "application/manifest+json")}
 HOOKS = {"server": server_info, "helper": helper_info, "reload": None, "learning": None, "learning_toggle": None,
-         "player": None, "sysmon": None}
+         "player": None, "sysmon": None, "playlists": None, "playlist_toggle": None}
 
 
 def status():
@@ -263,6 +263,7 @@ def status():
         "embedder": {"running": embedder_running(), "run": run_info(), "log": lines, "log_age": int(time.time() - mtime) if mtime else None,
                      "timer": unit_active("musicrec-update.timer"), "timer_line": " ".join(timer_line.split())},
         "learning": HOOKS["learning"]() if HOOKS["learning"] else None,
+        "playlists": HOOKS["playlists"]() if HOOKS["playlists"] else None,
         "data": eventlog.get().counts(),
         "drives": drive_info(),
         "download": {"listening": sum(backup_data.sizes().values()), "all": sum(backup_data.sizes(True).values())},
@@ -342,6 +343,12 @@ def set_learning(on):
     return True, "Learning is on." if on else "Learning is off: songs are ranked by sound alone again."
 
 
+def set_playlist(name, on):
+    if not HOOKS["playlist_toggle"]:
+        return False, "Playlists are read inside musicrec_app.py; they are not available on this page on its own."
+    return HOOKS["playlist_toggle"](name, on)
+
+
 def reload_server():
     if HOOKS["reload"]:
         return HOOKS["reload"]()
@@ -412,6 +419,9 @@ footer{margin-top:22px;text-align:center;color:var(--mut);font-size:12px}
  <div id="msg"></div><pre id="log"></pre></div>
 <div class="card"><h2>Learning</h2><div id="learn"></div>
  <div class="btns"><button id="lt" class="sec">Turn learning off</button></div></div>
+<div class="card"><h2>Your playlists</h2>
+ <div style="opacity:.75;font-size:.88em;margin-bottom:6px">Playlists you tick count as your taste: their songs get a small lift, and the recommender learns what you like from them, even before you have played much. Radio stations and songs outside the library are ignored. Nothing here changes your playlists.</div>
+ <div id="pls"></div><div id="plmsg" style="min-height:1.2em"></div></div>
 <div class="card"><h2>Recent plays</h2><div id="recent"></div></div>
 <footer>© Avis Labs. Listen Deeper is a brand of Avis Labs.</footer></main><script>
 if(window.top!==window.self)document.documentElement.classList.add("emb");
@@ -464,8 +474,24 @@ async function refresh(){
   const dt=s.data;
   if(dt&&dt.events)rows.push(row('Listening record kept',n(dt.events)+' events · '+n(dt.picks)+' recommendations · '+(dt.bytes/1048576).toFixed(1)+' MB'+(dt.since?' · since '+new Date(dt.since*1000).toLocaleDateString():'')));
   fill('learn',rows)}
+ renderPlaylists(s.playlists);
  fill('recent',s.recent.length?s.recent.map(r=>row(r.song,r.when+' · '+r.outcome+' · '+r.by)):[row('Nothing played yet','')]);
 }
+let plSig='';
+function renderPlaylists(p){const el=$('pls');
+ if(!p){plSig='';el.innerHTML='';const d=document.createElement('div');d.className='row';d.textContent='Not available here (the player is not set up).';el.appendChild(d);return}
+ const sig=JSON.stringify(p);if(sig===plSig)return;plSig=sig;el.innerHTML='';
+ if(p.loading){el.appendChild(row('Reading the playlists…',''));return}
+ if(!p.items.length){el.appendChild(row('No saved playlists','create one in moOde and it shows up here'));return}
+ p.items.forEach(it=>{const r=document.createElement('label');r.className='row';r.style.cursor='pointer';
+  const a=document.createElement('span');const cb=document.createElement('input');cb.type='checkbox';cb.checked=it.on;cb.disabled=!it.songs;cb.style.marginRight='8px';
+  cb.setAttribute('aria-label',it.name+' counts as my taste');
+  cb.onchange=async()=>{cb.disabled=true;$('plmsg').textContent='…';
+   try{const x=await fetch('/api/playlists',{method:'POST',headers:{'X-Requested-With':'musicrec-ui','Content-Type':'application/json'},body:JSON.stringify({name:it.name,on:cb.checked})});
+    const j=await x.json();$('plmsg').textContent=j.message||''}catch(e){$('plmsg').textContent='request failed: '+e}
+   plSig='';setTimeout(refresh,300)};
+  a.appendChild(cb);a.appendChild(document.createTextNode(it.name));r.appendChild(a);
+  const b=document.createElement('span');b.textContent=it.songs+' song'+(it.songs===1?'':'s')+(it.streams?' · '+it.streams+' radio':'');r.appendChild(b);el.appendChild(r)})}
 async function act(path,body){$('msg').textContent='…';
  try{const r=await fetch(path,{method:'POST',headers:{'X-Requested-With':'musicrec-ui','Content-Type':'application/json'},body:JSON.stringify(body||{})});
   const j=await r.json();$('msg').textContent=j.message||''}catch(e){$('msg').textContent='request failed: '+e}
@@ -666,6 +692,8 @@ class Handler(BaseHTTPRequestHandler):
             ok, msg = reload_server()
         elif self.path == "/api/learning":
             ok, msg = set_learning(bool(body.get("enabled")))
+        elif self.path == "/api/playlists":
+            ok, msg = set_playlist(str(body.get("name") or ""), bool(body.get("on")))
         else:
             return self._send(404, {"error": "not_found"})
         self._send(200, {"ok": ok, "message": msg})

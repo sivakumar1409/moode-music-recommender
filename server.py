@@ -30,6 +30,7 @@ import logsetup
 import drives
 import eventlog
 import store
+import playlists
 import taste
 from recommender import Recommender
 
@@ -57,6 +58,7 @@ class State:
         self.taste_lock = threading.Lock()      # one re-learning at a time, so an older result can never overwrite a newer one
         self.taste_sig, self.taste_at = 0, 0.0
         self.offline = None         # ids of drives that are away right now
+        self.playlist_src = None    # playlists.Source (set by musicrec_app when MPD is configured)
 
     @property
     def events(self):
@@ -81,9 +83,10 @@ class State:
             lib.close()
             emb.close()
         rec = Recommender(groups)
+        pl = self.playlist_sets()
         try:
             with self.taste_lock:
-                rec.bias = self.taste.compute(groups.X, groups.artist, groups.title, index)
+                rec.bias = self.taste.compute(groups.X, groups.artist, groups.title, index, playlists=pl)
         except Exception as e:                                # learning must never stop recommendations
             log.warning("learning skipped: %s", e)
         with self.lock:
@@ -97,9 +100,10 @@ class State:
             rec, index = self.rec, self.index
         if rec is None:
             return
+        pl = self.playlist_sets()                  # read from MPD before taking the lock
         with self.taste_lock:
             sig = self.taste.mtime()
-            bias = self.taste.compute(rec.g.X, rec.g.artist, rec.g.title, index)
+            bias = self.taste.compute(rec.g.X, rec.g.artist, rec.g.title, index, playlists=pl)
             with self.lock:
                 if self.rec is rec:
                     rec.bias = bias
@@ -107,6 +111,41 @@ class State:
 
     def learning_info(self):
         return dict(self.taste.info)
+
+    # ---- saved playlists as taste -------------------------------------------------------------------------
+    def playlist_sets(self):
+        """{name: [rel_path]} of the playlists that count as your taste right now (none when MPD is not set up)."""
+        if self.playlist_src is None:
+            return {}
+        data = self.playlist_src.get()
+        choices = playlists.load_choices()
+        return {n: d["rel"] for n, d in data.items() if playlists.is_on(n, choices)}
+
+    def playlist_list(self):
+        """For the Recommender page: every playlist with how many of its songs are in the library, and whether it counts.
+        None when playlists are not available here; never talks to MPD (the last reading is used)."""
+        if self.playlist_src is None:
+            return None
+        data = self.playlist_src.peek()
+        if data is None:
+            return {"items": [], "loading": True}
+        with self.lock:
+            index = self.index
+        choices = playlists.load_choices()
+        items = [{"name": n, "songs": len({index[nfc(r)] for r in d["rel"] if nfc(r) in index}), "entries": d["entries"],
+                  "streams": d["streams"], "on": playlists.is_on(n, choices)} for n, d in sorted(data.items(), key=lambda kv: kv[0].lower())]
+        return {"items": items, "loading": False}
+
+    def set_playlist(self, name, on):
+        """Switch one playlist on or off as taste, and re-learn right away. -> (ok, message)"""
+        if self.playlist_src is None:
+            return False, "Playlists are not available here (the player is not set up)."
+        data = self.playlist_src.get()
+        if name not in data:
+            return False, "No playlist called that."
+        playlists.save_choice(name, on)
+        self.refresh_taste()
+        return True, f"'{name}' now counts as your taste." if on else f"'{name}' no longer counts as your taste."
 
     def nearest_of(self, rel, candidates, k=None):
         """Which of the candidate songs are among the k songs that sound closest to `rel`."""

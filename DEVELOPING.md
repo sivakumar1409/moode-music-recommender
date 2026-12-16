@@ -19,6 +19,7 @@ Notes for people working on the code. To install and use the app, see the [READM
 | `eventlog.py` | Full listening record in `data/events.sqlite`: every play, skip, pause, seek, queue change, and each recommendation with its top-20 candidates and score parts. |
 | `export_data.py` | `python export_data.py --out DIR` writes the record as CSV/JSON for offline replay and tuning. |
 | `taste.py` | Learns from `data/plays.sqlite` (skips, finished songs, artists, album folders, time of day) and nudges the scores. |
+| `playlists.py` | Reads your saved moOde playlists from MPD (read-only, cached for 2 minutes) and keeps which ones count as taste in `data/playlists.json`. `taste.py` turns them into a small lift per song and into extra weight in the taste profile. |
 | `musicrec_app.py` | The always-on program: recommender + moOde helper + control page in one process (one port, 8780). |
 | `covers.py` | Reads a cover picture out of a song file (only its tags, a few KB), so MPD's `readpicture`, which reads the whole file, is not needed. |
 | `server.py`, `moode_helper.py`, `webui.py` | The parts `musicrec_app.py` is made of (the recommender, the helper that keeps 2 songs queued and logs plays to `data/plays.sqlite`, the control page). |

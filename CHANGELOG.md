@@ -5,6 +5,10 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+### Added
+- Your saved moOde playlists now count as your taste. A playlist is something you chose on purpose, so the recommender learns what you like from it straight away, before the play log has much in it: songs in a playlist get a small lift (more if they are in several), and the songs they sound like are lifted too, through the same "your taste" profile your finished songs feed. A song you skip at once is still pushed down. Playlists are only read, never changed; radio stations and songs outside the library are ignored.
+- The Recommender page has a new "Your playlists" card: tick the playlists that should count. "Default Playlist" and copies called "... (old)" start unticked, everything else ticked; your choice is kept in `data/playlists.json` and takes effect at once.
+
 ## 1.0.8 - 2026-12-16
 
 ### Fixed

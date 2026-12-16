@@ -24,6 +24,9 @@ What it does (defaults below; override any of them in data/taste.json, picked up
   5  time of day         what you finish at about this hour on this kind of day (weekday/weekend): +0.02 per
                           standard deviation (max about +0.04); needs 10+ such plays
   6  favourites          finished 3+ times and not skipped: +0.02, up to +0.04
+  7  your playlists       songs in the saved playlists you let count (playlists.py): +0.02 per playlist, up to +0.04,
+                          unless you skipped the song early; they also count as half a finished song each in
+                          "your taste" (4), so the taste profile is useful long before the play log is
 """
 import json
 import logging
@@ -49,6 +52,7 @@ DEFAULTS = {
     "taste_weight": 0.04, "taste_min_finished": 15, "taste_min_skips": 5, "taste_ramp": 50, "taste_z_clip": 2.0,
     "time_weight": 0.02, "time_min_plays": 10, "time_window_hours": 2,
     "favourite": 0.02, "favourite_min_finishes": 3, "favourite_cap": 0.04,
+    "playlist_like": 0.02, "playlist_like_cap": 0.04, "playlist_song_weight": 0.5,
 }
 SETTINGS_FILE = "taste.json"
 NO_ARTIST = {"", "unknown", "unknown artist", "<unknown>", "various artists", "various", "va", "artist"}
@@ -144,14 +148,16 @@ class Taste:
             return []
 
     # ------------------------------------------------------------------------------------------------------
-    def compute(self, X, artists, titles, index, now=None):
+    def compute(self, X, artists, titles, index, now=None, playlists=None):
         """-> bias, a float32 vector with one offset per song (all zeros when there is nothing to learn from).
-        X: (n, d) unit vectors; artists/titles: lists of n; index: NFC(rel_path) -> row."""
+        X: (n, d) unit vectors; artists/titles: lists of n; index: NFC(rel_path) -> row;
+        playlists: {name: [rel_path, ...]} of the playlists that count as your taste (or None)."""
         n = len(X)
         s = settings()
         bias = np.zeros(n, dtype=np.float32)
         info = {"enabled": bool(s["enabled"]), "plays": 0, "early_skips": 0, "late_skips": 0, "finishes": 0,
-                "penalised": [], "artists": [], "taste": False, "time_of_day": False, "favourites": 0}
+                "penalised": [], "artists": [], "taste": False, "time_of_day": False, "favourites": 0,
+                "playlists": {"lists": 0, "songs": 0}}
         self.info = info
         if not s["enabled"]:
             return bias
@@ -211,6 +217,23 @@ class Taste:
         info["favourites"] = int((fav > 0).sum())
         bias += (song + fav).astype(np.float32)
 
+        # 7 your playlists: songs you collected on purpose (not the ones you skipped at once)
+        member = np.zeros(n)
+        for rels in (playlists or {}).values():
+            seen = set()
+            for rel in rels:
+                i = index.get(nfc(rel or ""))
+                if i is not None and i not in seen:
+                    seen.add(i)
+                    member[i] += 1
+        in_list = member > 0
+        pl_songs = int(in_list.sum())
+        if pl_songs:
+            info["playlists"] = {"lists": sum(1 for r in playlists.values() if r), "songs": pl_songs}
+            bias += np.where(early < 0.05, np.minimum(s["playlist_like_cap"], s["playlist_like"] * member), 0.0).astype(np.float32)
+            pos_w += s["playlist_song_weight"] * np.minimum(member, 3.0)       # same scale as one finished play
+        fin_equiv = counts["fin"] + s["playlist_song_weight"] * pl_songs
+
         # 2 the songs that sound closest to a skipped one
         strength = np.minimum(1.0, early + 0.4 * late)
         top = np.argsort(-strength)[: s["neighbour_max_songs"]]
@@ -253,9 +276,9 @@ class Taste:
                           if abs(b) >= 0.01][:3]
 
         # 4 your overall taste: like what you finish, unlike what you skip
-        if counts["fin"] >= s["taste_min_finished"] and pos_w.sum() > 0:
+        if fin_equiv >= s["taste_min_finished"] and pos_w.sum() > 0:
             v = pos_w @ X
-            bias += (s["taste_weight"] * min(1.0, counts["fin"] / s["taste_ramp"]) *
+            bias += (s["taste_weight"] * min(1.0, fin_equiv / s["taste_ramp"]) *
                      zscore(X @ (v / (np.linalg.norm(v) + 1e-9)), s["taste_z_clip"])).astype(np.float32)
             info["taste"] = True
         if counts["early"] >= s["taste_min_skips"] and neg_w.sum() > 0:
