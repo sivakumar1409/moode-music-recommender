@@ -6,8 +6,8 @@ major = changes that need action from you (for example a change of data format).
 ## Unreleased
 
 ### Added
-- When someone streams to moOde (AirPlay, Spotify Connect, Qobuz Connect, Bluetooth and the others), the Player page says so: "AirPlay is streaming". It reads the same "renderer active" flags that moOde's own overlay is drawn from, so it needs no setting. For AirPlay, Spotify Connect, Qobuz Connect, Bluetooth and RoonBridge there is a **Disconnect** button (it asks first), which does what moOde's own Disconnect button does: it restarts that renderer (for Bluetooth, disconnects the device; it stays paired), which ends the phone's session. Squeezelite, Plexamp and the multiroom receiver are not offered it, because in moOde that same call switches the service off for good.
-- While a renderer streams, the volume slider is disabled (moOde fixes its volume at 0 dB and the volume is set on the sending device), and pressing Play with an empty queue does not start a random song over the stream. The recommender's auto-queue also leaves the queue alone.
+- When someone streams to moOde (AirPlay, Spotify Connect, Qobuz Connect, Bluetooth and the others), the page now says so: a banner "AirPlay is streaming", and everything behind it (the tabs, every page and the playing bar) is blurred and cannot be used, not even with the keyboard. While a phone or computer streams, playback and volume are controlled on that device, and moOde fixes its own volume, so nothing here could do anything useful anyway. The page unlocks by itself when the stream ends. If moOde's flag is ever stuck, "Not streaming? Unlock" gives the page back until that renderer ends. It reads the same "renderer active" flags that moOde's own overlay is drawn from, so it needs no setting.
+- Pressing Play with an empty queue does not start a random song over a stream, and the auto-queue leaves the queue alone meanwhile.
 - Song title, artist and cover are not shown for these streams: on moOde 10.3.7 the metadata files for AirPlay stay empty.
 
 ## 1.0.8 - 2026-12-16

@@ -198,19 +198,14 @@ def main():
     P.handle(p, "POST", "queue", "", {"action": "clear"})
 
     print("a phone streaming through moOde (AirPlay, Spotify ...)")
-    import renderers as RR
     class FakeRend:
         known = True
         def __init__(self):
-            self.s, self.calls, self.fail = {"active": False}, [], None
+            self.s = {"active": False}
         def status(self, fresh=False):
             return dict(self.s)
         def active(self):
             return bool(self.s.get("active"))
-        def disconnect(self, kind):
-            if self.fail:
-                raise self.fail
-            self.calls.append(kind)
     fr = FakeRend()
     real_rend, p.renderers = p.renderers, fr
     P.handle(p, "POST", "cmd", "", {"cmd": "stop"})
@@ -218,14 +213,14 @@ def main():
     check(p.state()["renderer"] == {"active": False}, "the state says no renderer is streaming")
     r = P.handle(p, "POST", "cmd", "", {"cmd": "volume", "volume": 33})
     check(r[0] == 200 and mpd.volume == 33, "nothing streaming: the volume is changed as usual")
-    fr.s = {"active": True, "kind": "airplay", "name": "AirPlay", "can_disconnect": True}
-    check(p.state()["renderer"] == fr.s, "the state carries the streaming renderer (name, whether it can be disconnected)")
+    fr.s = {"active": True, "kind": "airplay", "name": "AirPlay"}
+    check(p.state()["renderer"] == fr.s, "the state carries the streaming renderer (kind and name)")
     r = P.handle(p, "POST", "cmd", "", {"cmd": "volume", "volume": 60})
     check(r[0] == 409 and "AirPlay is streaming" in r[1]["message"] and mpd.volume == 33, "AirPlay streaming: the volume is left alone, with the reason")
     starts = []
     p.starter = lambda seen: (starts.append(seen), (200, {"tracks": [], "how": "random"}))[1]
     r = P.handle(p, "POST", "cmd", "", {"cmd": "toggle"})
-    check(r[0] == 409 and "Disconnect it first" in r[1]["message"] and mpd.state == "stop" and not starts and not mpd.queue,
+    check(r[0] == 409 and "sending device" in r[1]["message"] and mpd.state == "stop" and not starts and not mpd.queue,
           "Play on an empty queue does not pick a song over the stream")
     p.starter = None
     P.handle(p, "POST", "queue", "", {"action": "add", "uris": [SONGS[0]["file"]]})
@@ -233,27 +228,13 @@ def main():
     check(r[0] == 200 and mpd.state == "play", "with songs queued, Play still plays (that is the person's choice)")
     P.handle(p, "POST", "cmd", "", {"cmd": "stop"})
     P.handle(p, "POST", "queue", "", {"action": "clear"})
-    r = P.handle(p, "POST", "renderer", "", {"action": "disconnect"})
-    check(r[0] == 200 and fr.calls == ["airplay"], "Disconnect asks moOde to disconnect the renderer that is streaming")
-    r = P.handle(p, "POST", "renderer", "", {"action": "reboot"})
-    check(r[0] == 400 and len(fr.calls) == 1, "any other action is refused")
-    fr.fail = RR.DisconnectError("moOde is busy with another job. Try again in a moment.", 409)
-    r = P.handle(p, "POST", "renderer", "", {"action": "disconnect"})
-    check(r[0] == 409 and "busy" in r[1]["message"], "a failure of the call comes back as a readable message")
-    fr.fail = None
-    fr.s = {"active": True, "kind": "squeezelite", "name": "Squeezelite", "can_disconnect": False}
-    r = P.handle(p, "POST", "renderer", "", {"action": "disconnect"})
-    check(r[0] == 400 and "cannot be disconnected" in r[1]["message"] and len(fr.calls) == 1, "a renderer that cannot be disconnected here is not touched")
-    fr.s = {"active": False}
-    r = P.handle(p, "POST", "renderer", "", {"action": "disconnect"})
-    check(r[0] == 409 and len(fr.calls) == 1, "nothing streaming: nothing to disconnect")
     ev = p.hub.subscribe()
     while not ev.empty():
         ev.get()
     p._rend_seen = None
     p._renderer_tick()
     check(ev.empty(), "the first look only notes the state")
-    fr.s = {"active": True, "kind": "spotify", "name": "Spotify Connect", "can_disconnect": True}
+    fr.s = {"active": True, "kind": "spotify", "name": "Spotify Connect"}
     p._renderer_tick()
     got = [ev.get(timeout=2) for _ in range(ev.qsize() or 1)]
     check(got and got[-1][0] == "status" and got[-1][1]["renderer"]["kind"] == "spotify", "a renderer starting is pushed to the page")

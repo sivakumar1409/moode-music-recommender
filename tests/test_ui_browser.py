@@ -349,49 +349,65 @@ def main():
         pl.command({"cmd": "stop"})
         pl.queue_action({"action": "clear"})
         pg.wait_for_function("document.getElementById('bplay').dataset.s==='play'")
-        # a phone streaming through moOde: the card, no volume slider, Disconnect with a confirmation
+        # a phone streaming through moOde: a banner, and the rest of the page is locked (blurred, inert, no keys)
         class FakeRend:
             known = True
             def __init__(self):
-                self.s, self.calls = {"active": False}, []
+                self.s = {"active": False}
             def status(self, fresh=False):
                 return dict(self.s)
             def active(self):
                 return bool(self.s.get("active"))
-            def disconnect(self, kind):
-                self.calls.append(kind)
         fr = FakeRend()
         pl.renderers = fr
+        pl.queue_action({"action": "add", "uris": [songs[0]["file"]]})      # so that a tap on Play would really start playing
+        pg.wait_for_function("document.getElementById('bplay').dataset.s==='play'")
         pl._renderer_tick()
-        check(not pg.is_visible("#rend") and not pg.is_disabled("#vol"), "nothing streaming: no card, the volume slider works")
-        fr.s = {"active": True, "kind": "airplay", "name": "AirPlay", "can_disconnect": True}
+        centre = "(()=>{const r=document.getElementById('bplay').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()"
+        check(not pg.is_visible("#rlock") and not pg.evaluate("document.querySelector('main').inert"), "nothing streaming: no banner, the page works")
+        fr.s = {"active": True, "kind": "airplay", "name": "AirPlay"}
         pl._renderer_tick()
-        pg.wait_for_selector("#rend", state="visible", timeout=4000)
-        check("AirPlay" in pg.inner_text("#rend") and "streaming" in pg.inner_text("#rend"), "a stream starting shows the card with its name")
-        check(pg.is_disabled("#vol"), "the volume slider is disabled while it streams")
-        check(pg.is_visible("#rdis"), "and a Disconnect button is offered")
-        pg.click("#rdis")
-        pg.wait_for_selector("#sheet button.danger", state="visible", timeout=2000)
-        check("Disconnect AirPlay?" in pg.inner_text("#sheet") and not fr.calls, "Disconnect asks first and does nothing yet")
-        pg.click("#sheetbg", position={"x": 5, "y": 5})
-        pg.wait_for_function("getComputedStyle(document.getElementById('sheet')).display==='none'", timeout=2000)
-        check(not fr.calls, "dismissing the question disconnects nothing")
-        pg.click("#rdis")
-        pg.click("#sheet button.danger")
-        pg.wait_for_function("true")
-        for _ in range(40):
-            if fr.calls:
-                break
-            pg.wait_for_timeout(50)
-        check(fr.calls == ["airplay"], "confirming asks moOde to disconnect AirPlay")
-        fr.s = {"active": True, "kind": "squeezelite", "name": "Squeezelite", "can_disconnect": False}
+        pg.wait_for_selector("#rlock", state="visible", timeout=4000)
+        check("AirPlay" in pg.inner_text("#rlock") and "is streaming" in pg.inner_text("#rlock"), "a stream starting shows the banner with its name")
+        check(pg.evaluate("['header','#banner','main','#mini'].every(s=>document.querySelector(s).inert)"), "header, tabs, pages and the playing bar are inert")
+        check("blur" in pg.evaluate("getComputedStyle(document.getElementById('rlock')).backdropFilter || getComputedStyle(document.getElementById('rlock')).webkitBackdropFilter || ''"),
+              "the page behind the banner is blurred")
+        cx, cy = pg.evaluate(centre)
+        check(pg.evaluate("([x,y])=>!!document.elementFromPoint(x,y).closest('#rlock')", [cx, cy]), "a tap on the play button lands on the lock layer, not on the button")
+        pg.mouse.click(cx, cy)
+        pg.keyboard.press("Space")
+        pg.keyboard.press("/")
+        pg.wait_for_timeout(400)
+        check(mpd.state == "stop" and pg.evaluate("curView") == "player", "tapping Play, Space and / do nothing while it is locked")
+        pg.keyboard.press("Tab")
+        check(pg.evaluate("document.activeElement.closest('#rlock')!==null || document.activeElement===document.body"), "Tab does not reach the controls behind")
+        pg.click("#runlock")
+        pg.wait_for_selector("#rlock", state="hidden", timeout=2000)
+        check(not pg.evaluate("document.querySelector('main').inert"), "'Not streaming? Unlock' gives the page back")
+        pl.hub.publish("status", pl.state())
+        pg.wait_for_timeout(400)
+        check(not pg.is_visible("#rlock"), "and it stays unlocked while that same stream goes on")
+        pg.click("#bplay")
+        pg.wait_for_function("document.getElementById('bplay').dataset.s==='pause'", timeout=4000)
+        check(mpd.state == "play", "unlocked, Play works again (so the lock really was what stopped it)")
+        pl.command({"cmd": "stop"})
+        fr.s = {"active": True, "kind": "spotify", "name": "Spotify Connect"}
         pl._renderer_tick()
-        pg.wait_for_function("document.getElementById('rname').textContent==='Squeezelite'", timeout=4000)
-        check(not pg.is_visible("#rdis"), "a renderer that cannot be disconnected from here has no Disconnect button")
+        pg.wait_for_selector("#rlock", state="visible", timeout=4000)
+        check("Spotify Connect" in pg.inner_text("#rlock"), "a different renderer starting locks the page again")
         fr.s = {"active": False}
         pl._renderer_tick()
-        pg.wait_for_selector("#rend", state="hidden", timeout=4000)
-        check(not pg.is_disabled("#vol"), "when the stream ends the card goes and the volume slider is back")
+        pg.wait_for_selector("#rlock", state="hidden", timeout=4000)
+        check(not pg.evaluate("document.querySelector('main').inert"), "when the stream ends the page is back")
+        fr.s = {"active": True, "kind": "spotify", "name": "Spotify Connect"}
+        pl._renderer_tick()
+        pg.wait_for_selector("#rlock", state="visible", timeout=4000)
+        check(True, "and a later stream of the same kind locks it again")
+        fr.s = {"active": False}
+        pl._renderer_tick()
+        pg.wait_for_selector("#rlock", state="hidden", timeout=4000)
+        pl.command({"cmd": "stop"})
+        pl.queue_action({"action": "clear"})
         pl.renderers = type(fr)()
         pl._rend_seen = None
         # system monitor

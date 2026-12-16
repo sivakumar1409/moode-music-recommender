@@ -144,7 +144,7 @@ class Player:
         self.host, self.port, self.password = host, int(port), password or ""
         self.pathmap = pathmap
         self.starter = starter                       # state.starter(exclude) -> (code, body): a first song when nothing is queued
-        self.renderers = renderers or renderers_mod.Renderers(base_url=(f"http://{host}" if host else ""))   # AirPlay, Spotify ... streaming now?
+        self.renderers = renderers or renderers_mod.Renderers()      # AirPlay, Spotify ... streaming now?
         self._rend_seen = None
         self.suggest = suggest                       # state.suggest(context, k, exclude, source) -> (code, body)
         self.rec_ids = rec_ids or (lambda: set())    # MPD song ids that the recommender queued
@@ -316,7 +316,7 @@ class Player:
                 st = c.status()
                 if st.get("state") not in ("play", "pause") and int(st.get("playlistlength", 0) or 0) == 0:
                     if rend.get("active"):                     # do not talk over a phone's stream with a random pick
-                        raise PlayerError(f"{rend['name']} is streaming. Disconnect it first, or stop it on the sending device.", 409)
+                        raise PlayerError(f"{rend['name']} is streaming. Stop it on the sending device first.", 409)
                     started.update(self._start_something(c))          # nothing is queued: pick a song instead of doing nothing
                     return
             if cmd == "play":
@@ -368,20 +368,6 @@ class Player:
             c.playid(int(new["id"] if isinstance(new, dict) else new))
             return {"title": t["title"], "artist": t["artist"], "how": out.get("how", "random")}
         raise PlayerError("The queue is empty, and the player has none of the songs picked to start with.", 404)
-
-    def renderer_action(self, b):
-        if b.get("action") != "disconnect":
-            raise PlayerError("unknown renderer action")
-        cur = self.renderers.status(fresh=True)
-        if not cur.get("active"):
-            raise PlayerError("No renderer is streaming now.", 409)
-        if not cur.get("can_disconnect"):
-            raise PlayerError(f"{cur['name']} cannot be disconnected from here. Stop it on the sending device.", 400)
-        try:
-            self.renderers.disconnect(cur["kind"])
-        except renderers_mod.DisconnectError as e:
-            raise PlayerError(str(e), e.code)
-        return {"ok": True}
 
     def queue_action(self, b):
         action, uris, ids = b.get("action"), [u for u in as_list(b.get("uris")) if isinstance(u, str) and u], as_list(b.get("ids"))
@@ -757,8 +743,6 @@ def handle(player, method, path, query, body):
                 return 200, player.feedback(body), "application/json"
             if path == "auto":
                 return 200, player.auto(body), "application/json"
-            if path == "renderer":
-                return 200, player.renderer_action(body), "application/json"
         return 404, {"message": "not found"}, "application/json"
     except PlayerError as e:
         return e.code, {"message": str(e)}, "application/json"

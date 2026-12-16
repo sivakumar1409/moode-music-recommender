@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
-"""renderers.py: which moOde renderer is streaming (from moOde's own flags) and the Disconnect call. A small SQLite
-file stands in for moOde's settings database, a local web server for moOde's command/renderer.php."""
+"""renderers.py: which moOde renderer is streaming, from moOde's own flags. A small SQLite file stands in for moOde's
+settings database."""
 import os
 import sqlite3
 import sys
 import tempfile
-import threading
-import time
-import urllib.parse
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -46,38 +42,20 @@ def setflag(p, flag, value):
     con.close()
 
 
-class FakeMoode(BaseHTTPRequestHandler):
-    calls = []
-    answer = '"job submitted"'
-
-    def do_POST(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        FakeMoode.calls.append((self.path, urllib.parse.parse_qs(self.rfile.read(n).decode()), self.headers.get("Content-Type")))
-        body = FakeMoode.answer.encode()
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *a):
-        pass
-
-
 def main():
     print("which renderer is streaming")
     db = make_db({})
     r = R.Renderers(db=str(db), ttl=0)
     check(r.status() == {"active": False} and r.known is True and not r.active(), "no flag set: nothing is streaming")
     setflag(db, "aplactive", "1")
-    check(r.status() == {"active": True, "kind": "airplay", "name": "AirPlay", "can_disconnect": True}, "AirPlay flag: AirPlay, can be disconnected")
+    check(r.status() == {"active": True, "kind": "airplay", "name": "AirPlay"}, "AirPlay flag: AirPlay")
     setflag(db, "aplactive", "0")
-    for flag, kind, name, can in (("spotactive", "spotify", "Spotify Connect", True), ("qbzactive", "qobuz", "Qobuz Connect", True),
-                                  ("btactive", "bluetooth", "Bluetooth", True), ("rbactive", "roonbridge", "RoonBridge", True),
-                                  ("slactive", "squeezelite", "Squeezelite", False), ("paactive", "plexamp", "Plexamp", False),
-                                  ("inpactive", "input", "Audio input", False), ("rxactive", "multiroom", "Multiroom receiver", False)):
+    for flag, kind, name in (("spotactive", "spotify", "Spotify Connect"), ("qbzactive", "qobuz", "Qobuz Connect"),
+                             ("btactive", "bluetooth", "Bluetooth"), ("rbactive", "roonbridge", "RoonBridge"),
+                             ("slactive", "squeezelite", "Squeezelite"), ("paactive", "plexamp", "Plexamp"),
+                             ("inpactive", "input", "Audio input"), ("rxactive", "multiroom", "Multiroom receiver")):
         setflag(db, flag, "1")
-        s = r.status()
-        check(s["kind"] == kind and s["name"] == name and s["can_disconnect"] is can, f"{name}: named, disconnect {'offered' if can else 'not offered'}")
+        check(r.status() == {"active": True, "kind": kind, "name": name}, f"{name} flag: {name}")
         setflag(db, flag, "0")
     check(r.status() == {"active": False}, "an unrelated flag (peppy_scn_blank_active) is not a renderer")
     setflag(db, "slactive", "1")
@@ -106,55 +84,6 @@ def main():
     before = db.stat().st_mtime_ns
     r.status()
     check(db.stat().st_mtime_ns == before, "reading leaves moOde's database untouched")
-
-    print("disconnect")
-    srv = HTTPServer(("127.0.0.1", 0), FakeMoode)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{srv.server_address[1]}"
-    d = R.Renderers(db=str(db), base_url=base, ttl=0)
-    d.disconnect("airplay")
-    path, form, ctype = FakeMoode.calls[-1]
-    check(path == "/command/renderer.php?cmd=disconnect_renderer", "it calls moOde's own disconnect_renderer")
-    check(form == {"job": ["airplaysvc"]} and ctype == "application/x-www-form-urlencoded", "with the AirPlay service as the job, as a form")
-    d.disconnect("spotify")
-    check(FakeMoode.calls[-1][1] == {"job": ["spotifysvc"]}, "Spotify Connect: its service")
-    d.disconnect("qobuz")
-    check(FakeMoode.calls[-1][1] == {"job": ["qobuzsvc"]}, "Qobuz Connect: its service")
-    d.disconnect("bluetooth")
-    check(FakeMoode.calls[-1][1] == {"job": ["bt_disconnect"]}, "Bluetooth: moOde's bt_disconnect job (never 'btsvc', which would rename the device)")
-    d.disconnect("roonbridge")
-    check(FakeMoode.calls[-1][1] == {"job": ["rbrestart"]}, "RoonBridge: its restart job")
-    n = len(FakeMoode.calls)
-    for kind in ("squeezelite", "plexamp", "multiroom", "input", "nonsense", ""):
-        try:
-            d.disconnect(kind)
-            check(False, f"{kind!r} must be refused")
-        except R.DisconnectError as e:
-            check(e.code == 400, f"{kind or '(nothing)'}: refused here, never sent to moOde (it would switch a service off for good)" if kind in ("squeezelite", "plexamp", "multiroom") else f"{kind or '(nothing)'}: refused")
-    check(len(FakeMoode.calls) == n, "and nothing was sent for any of them")
-    FakeMoode.answer = '"worker busy"'
-    try:
-        d.disconnect("airplay")
-        check(False, "a busy worker must be reported")
-    except R.DisconnectError as e:
-        check(e.code == 409 and "busy" in str(e), "moOde's worker is busy: a clear 409, try again")
-    FakeMoode.answer = '"Unknown command"'
-    try:
-        d.disconnect("airplay")
-        check(False, "an unexpected answer must be reported")
-    except R.DisconnectError as e:
-        check(e.code == 502, "an answer that is not 'job submitted' is an error, not a success")
-    srv.shutdown()
-    try:
-        d.disconnect("airplay")
-        check(False, "a moOde that does not answer must be reported")
-    except R.DisconnectError as e:
-        check(e.code == 503, "moOde not answering: a clear 503")
-    try:
-        R.Renderers(db=str(db), base_url="").disconnect("airplay")
-        check(False, "no address must be reported")
-    except R.DisconnectError as e:
-        check(e.code == 503, "no moOde address: a clear 503")
 
     print(f"\nall {len(passed)} checks passed")
 
