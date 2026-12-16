@@ -5,6 +5,8 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+## 1.0.8 - 2026-12-16
+
 ### Fixed
 - Search now finds songs by a word anywhere in their name, also songs that have no title tag. Such songs (for example untagged WAV rips) are shown under their file name, but the player's search only looked at tags, so only part of the name could ever match and some songs were never found. It now looks in the file name too (not in folder names or the file extension).
 
