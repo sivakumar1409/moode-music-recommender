@@ -186,7 +186,7 @@ class FakeMPD:
                     if tag == "base":
                         ok &= f.startswith(val.rstrip("/") + "/")
                         continue
-                    hay = " ".join(str(s.get(t, "")) for t in ("file", "title", "artist", "album")) if tag == "any" else str(s.get(tag, ""))
+                    hay = " ".join(str(s.get(t, "")) for t in ("title", "artist", "album", "albumartist")) if tag == "any" else str(s.get(tag, ""))   # like MPD: "any" is every tag, not the file name
                     ok &= (val.lower() in hay.lower()) if cmd == "search" else (hay == val)
                 if ok:
                     out += self.song_lines(f)

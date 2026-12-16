@@ -139,9 +139,10 @@ class Hub:
 
 class Player:
     def __init__(self, host, port=6600, password="", pathmap=None, suggest=None, rec_ids=None, moode_web=None,
-                 client_factory=None, helper=None):
+                 client_factory=None, helper=None, starter=None):
         self.host, self.port, self.password = host, int(port), password or ""
         self.pathmap = pathmap
+        self.starter = starter                       # state.starter(exclude) -> (code, body): a first song when nothing is queued
         self.suggest = suggest                       # state.suggest(context, k, exclude, source) -> (code, body)
         self.rec_ids = rec_ids or (lambda: set())    # MPD song ids that the recommender queued
         self.helper = helper                         # moode_helper.Helper: feedback, auto-queue switch, scores
@@ -284,7 +285,13 @@ class Player:
     # ------------------------------------------------------------------------------------------ commands
     def command(self, b):
         cmd = b.get("cmd")
+        started = {}
         def run(c):
+            if cmd in ("play", "toggle"):
+                st = c.status()
+                if st.get("state") not in ("play", "pause") and int(st.get("playlistlength", 0) or 0) == 0:
+                    started.update(self._start_something(c))          # nothing is queued: pick a song instead of doing nothing
+                    return
             if cmd == "play":
                 c.play()
             elif cmd == "pause":
@@ -313,7 +320,27 @@ class Player:
             else:
                 raise PlayerError(f"unknown command '{cmd}'")
         self._do(run)
-        return {"ok": True}
+        return dict({"ok": True}, **({"started": started} if started else {}))
+
+    def _start_something(self, c):
+        """Play was pressed with an empty queue: queue one song from the recommender's starter and play it."""
+        if self.starter is None or self.pathmap is None:
+            raise PlayerError("The queue is empty. Add songs from the Library, or play an album.")
+        seen = list(getattr(self.helper, "history", None) or [])[-30:]            # not what was just played
+        code, out = self.starter(seen)
+        if code != 200 or not out.get("tracks"):
+            raise PlayerError(out.get("message") or "The queue is empty and there is nothing to start with yet.", code if code != 200 else 404)
+        for t in out["tracks"]:
+            uri = self.pathmap.to_uri(t["rel_path"], c)
+            if not uri:
+                continue
+            try:
+                new = c.addid(uri)
+            except CommandError:
+                continue
+            c.playid(int(new["id"] if isinstance(new, dict) else new))
+            return {"title": t["title"], "artist": t["artist"], "how": out.get("how", "random")}
+        raise PlayerError("The queue is empty, and the player has none of the songs picked to start with.", 404)
 
     def queue_action(self, b):
         action, uris, ids = b.get("action"), [u for u in as_list(b.get("uris")) if isinstance(u, str) and u], as_list(b.get("ids"))
@@ -386,7 +413,20 @@ class Player:
         if len(q) < 2:
             return {"songs": []}
         by = by if by in ("any", "artist", "album", "title") else "any"
-        res = self._do(lambda c: c.search(by, q))
+        def run(c):
+            res = list(c.search(by, q))
+            if by in ("any", "title"):
+                # a song with no title tag is shown under its file name, but MPD's tag search cannot see file names:
+                # look there too, in the name itself (not the folders, which would match nearly every song)
+                seen = {e.get("file") for e in res}
+                needle = q.casefold()
+                for e in c.search("file", q):
+                    f = e.get("file", "")
+                    if f not in seen and needle in os.path.splitext(os.path.basename(f))[0].casefold():
+                        seen.add(f)
+                        res.append(e)
+            return res
+        res = self._do(run)
         return {"songs": [song_dict(e) for e in res[:500]], "truncated": len(res) > 500}
 
     def library(self, kind, artist="", album=""):

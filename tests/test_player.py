@@ -139,12 +139,63 @@ def main():
     check(P.handle(p, "GET", "search", "q=a", None)[1]["songs"] == [], "too-short searches are ignored")
     s = P.handle(p, "GET", "search", "q=Bob&by=artist", None)[1]
     check(len(s["songs"]) == 2, "search by artist")
+    s = P.handle(p, "GET", "search", "q=psilo", None)[1]
+    check([x["title"] for x in s["songs"]] == ["Epsilon"], "search finds text in the middle of a title")
+    s = P.handle(p, "GET", "search", "q=Alpha", None)[1]
+    check(len(s["songs"]) == 1, "a song matched by its tag and by its file name is listed once")
+    untagged = "NAS/Music/Loose/06 - Thaalaattum Poongaatrum Nalalavaa.flac"        # no tags: shown under its file name
+    mpd.songs[untagged] = {"file": untagged, "duration": 300.0}
+    for q in ("Thaalaattum", "thaalaattum poongaatrum", "Nalalavaa", "06 - Thaal"):
+        s = P.handle(p, "GET", "search", "q=" + q.replace(" ", "%20"), None)[1]
+        check([x["uri"] for x in s["songs"]] == [untagged], f"a song without a title tag is found by '{q}' in its file name")
+    s = P.handle(p, "GET", "search", "q=Thaalaattum&by=title", None)[1]
+    check(len(s["songs"]) == 1, "also when searching by title")
+    check(P.handle(p, "GET", "search", "q=Thaalaattum&by=artist", None)[1]["songs"] == [], "but not when searching by artist")
+    check([x["uri"] for x in P.handle(p, "GET", "search", "q=flac", None)[1]["songs"]] == [], "the file extension does not match")
+    check(P.handle(p, "GET", "search", "q=Loose", None)[1]["songs"] == [], "nor does a folder name (that would match every song in it)")
+    del mpd.songs[untagged]
     a = P.handle(p, "GET", "library", "kind=artists", None)[1]
     check(a["artists"] == ["Ann", "Bob"], "artists")
     a = P.handle(p, "GET", "library", "kind=albums&artist=Bob", None)[1]
     check(a["albums"] == ["Album B"], "albums of an artist")
     a = P.handle(p, "GET", "library", "kind=tracks&album=Album%20A&artist=Ann", None)[1]
     check([x["title"] for x in a["songs"]] == ["Alpha", "Beta", "Gamma"], "tracks of an album, in track order")
+
+    print("play with an empty queue")
+    P.handle(p, "POST", "cmd", "", {"cmd": "stop"})
+    P.handle(p, "POST", "queue", "", {"action": "clear"})
+    asked = []
+    def starter(seen):
+        asked.append(seen)
+        return 200, {"tracks": [{"rel_path": "Album B/01 Delta.flac", "title": "Delta", "artist": "Bob", "album": "Album B", "score": 0.5}], "how": "taste"}
+    p.starter = None
+    r = P.handle(p, "POST", "cmd", "", {"cmd": "toggle"})
+    check(r[0] == 400 and "queue is empty" in r[1]["message"] and mpd.state == "stop", "no recommender: it says the queue is empty")
+    p.starter = starter
+    r = P.handle(p, "POST", "cmd", "", {"cmd": "toggle"})
+    check(r[0] == 200 and r[1]["started"] == {"title": "Delta", "artist": "Bob", "how": "taste"}, "Play on an empty queue starts the picked song")
+    wait_for(lambda: mpd.state == "play" and len(mpd.queue) == 1, "it is queued and playing")
+    check(mpd.queue[mpd.pos]["file"].endswith("01 Delta.flac"), "and it is the song the recommender picked")
+    check(len(asked) == 1, "the recommender was asked once")
+    r = P.handle(p, "POST", "cmd", "", {"cmd": "toggle"})
+    check("started" not in r[1] and mpd.state == "pause" and len(asked) == 1, "Play/Pause on a queued song works as before")
+    r = P.handle(p, "POST", "cmd", "", {"cmd": "toggle"})
+    check("started" not in r[1] and mpd.state == "play" and len(asked) == 1, "and so does resuming")
+    P.handle(p, "POST", "cmd", "", {"cmd": "stop"})
+    r = P.handle(p, "POST", "cmd", "", {"cmd": "play"})
+    check("started" not in r[1] and mpd.state == "play" and len(mpd.queue) == 1 and len(asked) == 1, "a stopped queue that has songs just plays")
+    P.handle(p, "POST", "cmd", "", {"cmd": "stop"})
+    P.handle(p, "POST", "queue", "", {"action": "clear"})
+    p.starter = lambda seen: (503, {"error": "no_embeddings", "message": "The queue is empty, and the library has not been analysed yet."})
+    r = P.handle(p, "POST", "cmd", "", {"cmd": "play"})
+    check(r[0] == 503 and "not been analysed" in r[1]["message"] and mpd.state == "stop", "nothing to pick from: the reason comes back and nothing plays")
+    p.starter = lambda seen: (200, {"tracks": [{"rel_path": "Nowhere/x.flac", "title": "x", "artist": "", "album": "", "score": 0}], "how": "random"})
+    p.pathmap, keep_map = type("M", (), {"to_uri": lambda s, rel, c: "NAS/Music/" + rel, "to_rel": lambda s, u: None})(), p.pathmap
+    r = P.handle(p, "POST", "cmd", "", {"cmd": "play"})
+    check(r[0] == 404 and mpd.state == "stop", "a pick the player does not have is reported, not silently ignored")
+    p.pathmap = keep_map
+    p.starter = None
+    P.handle(p, "POST", "queue", "", {"action": "clear"})
 
     print("playlists")
     P.handle(p, "POST", "queue", "", {"action": "add", "uris": uris})

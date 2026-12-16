@@ -59,7 +59,7 @@ def build(args):
     player = None
     if args.mpd_host:
         player = player_mod.Player(args.mpd_host, args.mpd_port, args.mpd_password,
-                                   pathmap=moode_helper.PathMap(args.mpd_prefix), suggest=state.suggest,
+                                   pathmap=moode_helper.PathMap(args.mpd_prefix), suggest=state.suggest, starter=state.starter,
                                    rec_ids=(lambda: helper.added_ids) if helper else None, helper=helper)
         player.start()
 

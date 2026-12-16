@@ -5,6 +5,12 @@ major = changes that need action from you (for example a change of data format).
 
 ## Unreleased
 
+### Fixed
+- Search now finds songs by a word anywhere in their name, also songs that have no title tag. Such songs (for example untagged WAV rips) are shown under their file name, but the player's search only looked at tags, so only part of the name could ever match and some songs were never found. It now looks in the file name too (not in folder names or the file extension).
+
+### Changed
+- Pressing Play with nothing queued now starts a song instead of saying the queue is empty. It picks one at random from the songs you are most likely to enjoy right now (favourites, your overall taste, the time of day), leaving out what you played just before. Until it has learned anything, it picks any song. The page says which song it started and why. With "Auto-recommend" on, the next songs are added as usual.
+
 ## 1.0.7 - 2026-12-15
 
 - Changed: tapping the playing bar at the bottom of the other screens opens the Player (its play, previous and next buttons still work as before).

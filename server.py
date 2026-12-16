@@ -156,6 +156,7 @@ class State:
                 "exclude_recent": rec.exclude_recent, "explore": rec.explore, "max_context": MAX_CONTEXT,
                 "taste": taste.settings()}
 
+
     def suggest(self, context, k, exclude, source="api"):
         explain = []
         with self.lock:
@@ -180,6 +181,43 @@ class State:
         pick_id = self.events.pick(source, self.events.algo(snapshot), k, list(context[-MAX_CONTEXT:]),
                                    list(exclude), [t["rel_path"] for t in tracks], cands)
         return 200, {"tracks": tracks, "pick_id": pick_id}
+
+
+def _starter(self, exclude=(), top=40):
+    """A first song for when Play is pressed with nothing queued: one at random from the songs you are most likely
+    to enjoy right now (the learned offsets: favourites, your overall taste, the time of day). Before anything is
+    learned, any song in the library. Songs in `exclude` (what was played just before) are left out."""
+    with self.lock:
+        rec, index = self.rec, self.index
+        if rec is None:
+            return 503, {"error": "no_embeddings", "message": "The queue is empty, and the library has not been analysed yet."}
+        n = len(rec.g)
+        keep = np.ones(n, dtype=bool)
+        for p in exclude:
+            i = index.get(nfc(p))
+            if i is not None:
+                keep[i] = False
+        rows = np.flatnonzero(keep)
+        if not len(rows):
+            rows = np.arange(n)
+        if not len(rows):
+            return 404, {"error": "empty", "message": "The queue is empty, and the library has no songs."}
+        bias = np.asarray(rec.bias, dtype=float)[rows]
+        liked = bias > 0
+        if liked.any():
+            best = rows[np.argsort(-bias)[:top]]
+            best = best[np.asarray(rec.bias)[best] > 0]
+            row, how = int(rec.rng.choice(best)), "taste"
+        else:
+            row, how = int(rec.rng.choice(rows)), "random"
+        g = rec.g
+        track = {"rel_path": g.best_path[row], "title": g.title[row], "artist": g.artist[row], "album": g.album[row],
+                 "score": round(float(rec.bias[row]), 4)}
+    log.info("nothing queued: starting with '%s' (%s)", track["title"], how)
+    return 200, {"tracks": [track], "how": how}
+
+
+State.starter = _starter
 
 
 def api_health(state):

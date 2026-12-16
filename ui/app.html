@@ -481,9 +481,9 @@ function resync(late){
 }
 const cmd=(c,x)=>{
   const starting=(c==="toggle"||c==="play")&&S&&S.state==="stop";
-  if(starting&&S.length===0){toast("The queue is empty. Add songs from the Library, or play an album.",true);return Promise.resolve()}
-  if(starting)startingUI(true);else optimistic(c);
-  return api("cmd",Object.assign({cmd:c},x||{})).then(()=>{if(starting||c==="toggle"||c==="play"||c==="pause"){if(starting)hideToast();return resync(false)}})
+  if(starting)startingUI(true);else optimistic(c);       /* an empty queue is fine: the player picks a first song */
+  return api("cmd",Object.assign({cmd:c},x||{})).then(r=>{if(starting||c==="toggle"||c==="play"||c==="pause"){if(starting)hideToast();const done=resync(false);
+      if(r&&r.started)toast("Nothing was queued, so I started with "+r.started.title+(r.started.how==="taste"?", a song you tend to like.":"."));return done}})
     .catch(()=>{busy(false);startingUI(false);if(S)applyState(S)});
 };
 const WORK={add:"Adding…",addplay:"Starting…",replace:"Loading…",playnext:"Adding…",remove:"Removing…",clear:"Clearing…",shuffle:"Shuffling…",move:"Moving…"};

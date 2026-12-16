@@ -335,6 +335,20 @@ def main():
         pg.click("#bplay")
         pg.wait_for_function("document.getElementById('toast').innerText.includes('queue is empty')", timeout=1500)
         check(mpd.state == "stop" and pg.get_attribute("#bplay", "data-s") == "play", "an empty queue says so and the button stays as it was")
+        errs[:] = [e for e in errs if "status of 400" not in e]       # the refusal (no recommender here) is expected
+        # with a recommender behind it, Play on an empty queue starts a song and says why
+        pl.pathmap = type("M", (), {"to_uri": lambda s, rel, c: rel, "to_rel": lambda s, u: u})()
+        pl.starter = lambda seen: (200, {"tracks": [{"rel_path": songs[0]["file"], "title": "Alpha", "artist": "Ann", "album": "Album A", "score": 1}], "how": "taste"})
+        pg.click("#bplay")
+        pg.wait_for_function("document.getElementById('bplay').dataset.s==='pause'", timeout=6000)
+        check(mpd.state == "play" and len(mpd.queue) == 1, "Play on an empty queue starts a song")
+        pg.wait_for_function("document.getElementById('toast').innerText.includes('Nothing was queued')", timeout=3000)
+        check("Alpha" in pg.inner_text("#toast") and "tend to like" in pg.inner_text("#toast"), "and the page says which song and why")
+        pl.starter = None
+        pl.pathmap = None
+        pl.command({"cmd": "stop"})
+        pl.queue_action({"action": "clear"})
+        pg.wait_for_function("document.getElementById('bplay').dataset.s==='play'")
         # system monitor
         pg.set_viewport_size({"width": 1100, "height": 800})
         pg.wait_for_function("!document.getElementById('chip').hidden", timeout=6000)
