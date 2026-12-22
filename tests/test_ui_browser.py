@@ -26,6 +26,7 @@ except ImportError:
     sys.exit(0)
 import fake_mpd  # noqa: E402
 import player as P  # noqa: E402
+import room as R  # noqa: E402
 import sysmon  # noqa: E402
 import selfupdate as su  # noqa: E402
 import config  # noqa: E402
@@ -382,7 +383,7 @@ def main():
         pg.set_viewport_size({"width": 390, "height": 844})
         check(pg.evaluate(fits), "the System tab fits a phone")
         r = pg.evaluate("(()=>{const b=[...document.querySelectorAll('#tabs button')].map(x=>x.getBoundingClientRect());return {n:b.length,l:Math.min(...b.map(x=>x.left)),r:Math.max(...b.map(x=>x.right)),w:innerWidth}})()")
-        check(r["n"] == 5 and r["l"] >= 0 and r["r"] <= r["w"] + 1, "five tabs fit the phone's bottom bar")
+        check(r["n"] == 6 and r["l"] >= 0 and r["r"] <= r["w"] + 1, "six tabs fit the phone's bottom bar")
         pg.set_viewport_size({"width": 1100, "height": 800})
         pg.click("[data-v=player]")
         # phones: the player down to the More / Less like this buttons needs no scrolling, whatever the screen
@@ -582,6 +583,54 @@ def main():
         check(pg.evaluate(fits), "the update card fits a phone")
         pg.set_viewport_size({"width": 1100, "height": 800})
         os.path.isdir = _isdir
+        # --- the room correction helper
+        with mpd.cv:
+            mpd.fixed_volume = False
+            mpd.emit("mixer")
+        pg.evaluate("show('player')")
+        pg.evaluate("api('queue',{action:'replace',uris:[%r,%r]})" % (songs[0]["file"], songs[1]["file"]))
+        pg.wait_for_function("S&&S.song&&S.song.title==='Alpha'&&S.state==='play'")
+        room = webui.HOOKS["room"] = R.Room(pl, port=srv.server_address[1]).start()
+        shots = os.environ.get("ROOM_SHOTS")
+        pg.click("[data-v=room]")
+        pg.wait_for_selector("#v-room [data-clip=level] button")
+        check(pg.locator("#tabs [data-v=room]").inner_text().strip() == "Room correction helper", "the side menu names the page in full")
+        check(pg.is_disabled("[data-clip=level] button") and pg.is_disabled("[data-clip=sweep] button"), "nothing can be played before the volume box is ticked")
+        pg.check("#rquiet")
+        pg.click("[data-clip=level] button")
+        pg.wait_for_function("document.querySelector('[data-clip=level] button').textContent==='Stop'")
+        check(mpd.current()["file"].endswith(R.CLIPS["level"]["file"]), "Play plays the level check in moOde")
+        with mpd.cv:
+            mpd.elapsed = 5
+        pg.wait_for_function("document.querySelector('[data-clip=level] .now').innerText.includes('Left speaker')", timeout=4000)
+        with mpd.cv:
+            mpd.elapsed = 20
+        pg.wait_for_function("document.querySelector('[data-clip=level] .now').innerText.includes('Right speaker')", timeout=4000)
+        check(pg.is_visible("text=“Alpha” was interrupted"), "it says which speaker plays, and which song was interrupted")
+        check(pg.is_visible("#rrate") and "44.1 kHz" in pg.inner_text("#rrate"), "a player that resamples the clip is pointed out")
+        pg.evaluate("(()=>{const v=document.getElementById('rvol');v.value=23;v.dispatchEvent(new Event('input'));v.dispatchEvent(new Event('change'))})()")
+        pg.wait_for_timeout(300)
+        check(mpd.volume == 23, "the volume can be set from the page")
+        if shots:
+            pg.screenshot(path=shots + "/room1.png")
+        for w, h in ((390, 844), (360, 640), (844, 390)):
+            pg.set_viewport_size({"width": w, "height": h})
+            r = pg.evaluate("(()=>{const b=[...document.querySelectorAll('#tabs button')].map(x=>x.getBoundingClientRect());return {l:Math.min(...b.map(x=>x.left)),r:Math.max(...b.map(x=>x.right)),w:innerWidth,o:[...document.querySelectorAll('#tabs button')].some(x=>x.scrollWidth>x.clientWidth+1)}})()")
+            check(pg.evaluate(fits) and (w > 700 or (r["r"] <= r["w"] + 1 and not r["o"])), f"the page and its tab fit {w}x{h}")
+            if shots:
+                pg.screenshot(path=f"{shots}/room{w}.png", full_page=True)
+        pg.set_viewport_size({"width": 1100, "height": 800})
+        pg.click("[data-clip=level] button")
+        pg.wait_for_function("document.querySelector('[data-clip=level] button').textContent==='Play'")
+        check(mpd.state == "stop", "Stop stops the clip")
+        pg.click("[data-clip=sweep] button")
+        pg.wait_for_function("document.querySelector('[data-clip=sweep] button').textContent==='Stop'")
+        pg.click("[data-r=resume]")
+        pg.wait_for_function("!document.querySelector('[data-r=resume]')")
+        check(mpd.current()["file"] == songs[0]["file"] and mpd.state == "play" and len(mpd.queue) == 2, "Finish and resume music goes back to the song and the queue")
+        pg.reload()
+        pg.wait_for_function("document.getElementById('v-room').classList.contains('on')")
+        check(not pg.is_checked("#rquiet"), "the page's address (#room) opens it, and the volume must be confirmed again")
         # control page: running while music plays needs a clear warning and a tick
         cp = b.new_page(viewport={"width": 900, "height": 900})
         cp.goto(url + "status")

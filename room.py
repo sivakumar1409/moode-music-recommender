@@ -1,0 +1,297 @@
+"""Room correction helper: plays the two test clips of Calibrate Stereo through moOde, so a measurement goes through the
+real player, DAC and amplifier. The measuring itself is done by Calibrate Stereo (`cstereo`) on the computer with the microphone.
+
+  GET  /api/room/state               what is playing, how far, and what to look out for
+  GET  /api/room/file/<name>         the clips; MPD streams them from here, so nothing has to be copied to the music library
+  POST /api/room/play    {clip}      "level" or "sweep"
+  POST /api/room/stop
+  POST /api/room/finish  {resume}    put everything back; resume: carry on with the song that was interrupted
+
+The first play starts a "session": the song that was playing is remembered, and random, repeat, single, consume, crossfade and
+ReplayGain (each would spoil a measurement) are noted and switched off. The session ends with Finish, when something else
+is played, or after 30 minutes without a clip; then the clip leaves the queue and the settings come back. The note is a file, so
+this also works after a restart. During a session the recommender is on hold: an interrupted song is not a skip, and nothing is
+queued behind a clip.
+"""
+import json
+import logging
+import socket
+import threading
+import time
+import urllib.error
+import urllib.request
+
+from mpd import CommandError
+
+import config
+from player import PlayerError, num
+
+log = logging.getLogger("musicrec.room")
+FOLDER = config.ROOT / "assets" / "room"
+PATH = "/api/room/file/"
+IDLE_SECONDS = 1800
+RATE = "48000"
+
+# parts: (from, to, what is heard), in seconds. The clips are made by calibrate-stereo (stereo_app/measure.py) and must stay the
+# same: it looks for these exact signals in the recording.
+CLIPS = {
+    "level": {"file": "1_level_check_left_then_right.flac", "title": "Level check: left, then right", "duration": 34.0,
+              "parts": [(1.0, 16.0, "Left speaker"), (18.0, 33.0, "Right speaker")]},
+    "sweep": {"file": "2_stereo_sweep_48k.flac", "title": "Stereo sweep", "duration": 31.3,
+              "parts": [(1.5, 1.75, "Start marker"), (2.75, 13.7, "Left speaker"), (16.2, 27.1, "Right speaker"), (29.6, 29.9, "End marker")]},
+}
+
+
+class Room:
+    def __init__(self, player, helper=None, port=8780, note=None, moode_web=None):
+        self.player, self.helper, self.port = player, helper, port
+        self.note = note or config.DATA / "roomcorrection.json"
+        self.moode_web = moode_web
+        self.lock = threading.RLock()
+        self.clip = None                    # the clip last started
+        self.status, self.message = "idle", ""          # idle | playing | paused | done | stopped | error
+        self.started = self.last = time.time()
+        self.cdsp, self.cdsp_at, self.cdsp_busy = None, 0.0, False
+        self.wake = threading.Event()
+        self.saved = self._read_note()      # a session that was open when the program stopped
+        self._hold(self.saved is not None)
+
+    def start(self):
+        threading.Thread(target=self._watch, name="room", daemon=True).start()
+        return self
+
+    # ---- the note of what to put back
+    def _read_note(self):
+        try:
+            d = json.loads(self.note.read_text())
+            return d if isinstance(d, dict) and isinstance(d.get("modes"), dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def _write_note(self, d):
+        tmp = self.note.with_suffix(".tmp")
+        tmp.write_text(json.dumps(d))
+        tmp.replace(self.note)
+
+    def _hold(self, on):
+        if self.helper is not None:
+            self.helper.hold = bool(on)
+
+    # ---- where MPD finds the clips
+    def base_url(self):
+        """This program's address as MPD sees it: the local machine, or the address used to reach the player."""
+        host = self.player.host
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect((host, self.player.port))                # nothing is sent: this only picks the interface
+                ip = s.getsockname()[0]
+        except OSError:
+            ip = "127.0.0.1"
+        return f"http://{ip}:{self.port}"
+
+    @staticmethod
+    def _ours(entry):
+        return PATH in str((entry or {}).get("file", ""))
+
+    # ---- MPD steps
+    @staticmethod
+    def _try(fn, *a):
+        try:
+            return fn(*a)
+        except CommandError as e:                                  # an option this player does not have
+            log.debug("not supported: %s", e)
+            return None
+
+    def _snapshot(self, c):
+        st, cur = c.status(), c.currentsong()
+        gain = self._try(c.replay_gain_status)
+        if isinstance(gain, dict):
+            gain = gain.get("replay_gain_mode")
+        return {"at": time.time(), "was": st.get("state", "stop"), "songid": st.get("songid"), "elapsed": num(st.get("elapsed")),
+                "title": str((cur or {}).get("title") or (cur or {}).get("file", "").rsplit("/", 1)[-1]),
+                "modes": {"random": st.get("random", "0"), "repeat": st.get("repeat", "0"), "single": st.get("single", "0"),
+                          "consume": st.get("consume", "0"), "crossfade": st.get("xfade", "0"), "replay_gain_mode": gain}}
+
+    def _set_modes(self, c, modes):
+        for name in ("consume", "random", "repeat", "single", "crossfade", "replay_gain_mode"):
+            if modes.get(name) is not None:
+                self._try(getattr(c, name), modes[name])
+
+    def _remove_clips(self, c):
+        for e in c.playlistinfo():
+            if self._ours(e):
+                self._try(c.deleteid, int(e["id"]))
+
+    def play(self, clip):
+        if clip not in CLIPS:
+            raise PlayerError("unknown clip")
+        info = CLIPS[clip]
+        if not (FOLDER / info["file"]).is_file():
+            raise PlayerError("the test clips are missing from this installation (assets/room)", 500)
+        url = self.base_url() + PATH + info["file"]
+
+        def run(c):
+            if self.saved is None:
+                snap = self._snapshot(c)
+                self._write_note(snap)                             # first, so a crash from here on can be undone
+                self.saved = snap
+            self._hold(True)
+            self._set_modes(c, {"consume": 0, "random": 0, "repeat": 0, "single": 1, "crossfade": 0, "replay_gain_mode": "off"})
+            c.stop()
+            self._remove_clips(c)
+            self._try(c.clearerror)
+            new = c.addid(url)
+            new = int(new["id"] if isinstance(new, dict) else new)
+            self._try(c.addtagid, new, "Title", info["title"])
+            self._try(c.addtagid, new, "Artist", "Room correction")
+            c.playid(new)
+        with self.lock:
+            try:
+                self.player._do(run)
+            except PlayerError as e:
+                try:
+                    self.finish(False)
+                except PlayerError:                                # the player is gone: the note stays, for later
+                    pass
+                raise PlayerError(f"the clip could not be played: {e}", e.code)
+            except OSError as e:
+                self._hold(self.saved is not None)
+                raise PlayerError(f"could not save the player's settings first, so nothing was played ({e})", 500)
+            self.clip, self.status, self.message = clip, "playing", ""
+            self.started = self.last = time.time()
+        self.wake.set()
+        log.info("playing %s (%s)", clip, url)
+        return self.state()
+
+    def stop(self):
+        def run(c):
+            if self._ours(c.currentsong()):
+                c.stop()
+        with self.lock:
+            self.player._do(run)
+            if self.status in ("playing", "paused"):
+                self.status = "stopped"
+        return self.state()
+
+    def finish(self, resume=False, leave_playing=False):
+        """End the session: clips out of the queue, settings back. leave_playing: something else is on, do not touch it."""
+        with self.lock:
+            s = self.saved
+            if s is None:
+                return self.state()
+            resumed = []
+
+            def run(c):
+                if not leave_playing and self._ours(c.currentsong()):
+                    c.stop()
+                self._remove_clips(c)
+                self._set_modes(c, s["modes"])
+                if resume and not leave_playing and s.get("songid") is not None:
+                    if any(str(e.get("id")) == str(s["songid"]) for e in c.playlistinfo()):
+                        c.seekid(int(s["songid"]), f"{num(s.get('elapsed')):.2f}")
+                        resumed.append(True)
+            self.player._do(run)
+            self.saved = None
+            try:
+                self.note.unlink()
+            except OSError:
+                pass
+            self._hold(False)
+            self.clip, self.status = None, "idle"
+            self.message = "The song that was playing is no longer in the queue." if resume and not leave_playing and not resumed else ""
+        log.info("session ended, settings restored%s", " and music resumed" if resumed else "")
+        return self.state()
+
+    # ---- keeping track
+    def _look(self):
+        """-> MPD status; updates what the clip is doing. Ends the session when the person plays something else."""
+        with self.lock:
+            st, cur = self.player._do(lambda c: (c.status(), c.currentsong()))
+            state, ours = st.get("state"), self._ours(cur)
+            if self.saved is None:
+                return st
+            now = time.time()
+            if state in ("play", "pause") and ours:
+                self.status, self.last = ("playing" if state == "play" else "paused"), now
+                self.message = ""
+            elif state in ("play", "pause"):
+                self.finish(leave_playing=True)
+            else:
+                if self.status in ("playing", "paused"):
+                    if st.get("error"):
+                        self.status, self.message = "error", f"The player reports: {st['error']}"
+                    elif now - self.started >= CLIPS[self.clip]["duration"] - 3:
+                        self.status = "done"
+                    elif now - self.started > 2:
+                        self.status = "stopped"
+                if now - self.last > IDLE_SECONDS:
+                    self.finish(False)
+            return st
+
+    def _watch(self):
+        while True:
+            if self.saved is None:
+                self.wake.wait(30)
+                self.wake.clear()
+            else:
+                try:
+                    self._look()
+                except Exception as e:                             # the player is away: try again
+                    log.debug("room: %s", e)
+                time.sleep(1)
+
+    def _camilla(self):
+        """Name of moOde's active CamillaDSP configuration ("off" when none), None when moOde does not say. Asked in the
+        background, so a slow answer never holds up the page."""
+        if self.moode_web and time.time() - self.cdsp_at > 10 and not self.cdsp_busy:
+            self.cdsp_busy = True
+
+            def ask():
+                try:
+                    with urllib.request.urlopen(self.moode_web + "/command/?cmd=get_cdsp_config", timeout=4) as r:
+                        v = json.loads(r.read(4000)).get("config")
+                        self.cdsp = str(v)[:80] if v else None
+                except (urllib.error.URLError, OSError, ValueError, AttributeError):
+                    self.cdsp = None
+                self.cdsp_at, self.cdsp_busy = time.time(), False
+            threading.Thread(target=ask, daemon=True).start()
+        return self.cdsp
+
+    def state(self):
+        st = self._look()
+        with self.lock:
+            s, live = self.saved, self.status in ("playing", "paused")
+            audio = st.get("audio", "") if live else ""
+            vol = st.get("volume")
+            return {"clips": [dict(id=k, title=v["title"], duration=v["duration"], parts=v["parts"]) for k, v in CLIPS.items()],
+                    "clip": self.clip, "status": self.status, "message": self.message, "elapsed": num(st.get("elapsed")) if live else 0.0,
+                    "audio": audio, "rate_ok": not audio or audio.split(":")[0] == RATE,
+                    "volume": int(vol) if vol not in (None, "-1") else None, "session": s is not None,
+                    "interrupted": s["title"] if s and s.get("was") in ("play", "pause") and s.get("songid") is not None else None,
+                    "camilla": self._camilla()}
+
+
+def handle(room, method, name, body):
+    """-> (status code, dict)"""
+    if room is None:
+        return 503, {"message": "the player is not set up (MPD_HOST is empty)"}
+    try:
+        if method == "GET" and name == "state":
+            return 200, room.state()
+        if method == "POST" and name == "play":
+            return 200, room.play(body.get("clip"))
+        if method == "POST" and name == "stop":
+            return 200, room.stop()
+        if method == "POST" and name == "finish":
+            return 200, room.finish(bool(body.get("resume")))
+        return 404, {"message": "not found"}
+    except PlayerError as e:
+        return e.code, {"message": str(e)}
+
+
+def clip_file(name):
+    """The clip's path, only for the clips themselves."""
+    for v in CLIPS.values():
+        if name == v["file"]:
+            return FOLDER / name
+    return None

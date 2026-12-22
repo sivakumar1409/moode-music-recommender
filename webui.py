@@ -45,6 +45,7 @@ import drives
 import eventlog
 import logsetup
 import player as player_mod
+import room as room_mod
 import selfupdate
 import store
 
@@ -248,7 +249,7 @@ ASSETS = {"/favicon.ico": ("icons/favicon.ico", "image/x-icon"), "/favicon.svg":
           "/icon-192.png": ("icons/icon-192.png", "image/png"), "/icon-512.png": ("icons/icon-512.png", "image/png"),
           "/maskable-512.png": ("icons/maskable-512.png", "image/png"), "/site.webmanifest": ("site.webmanifest", "application/manifest+json")}
 HOOKS = {"server": server_info, "helper": helper_info, "reload": None, "learning": None, "learning_toggle": None,
-         "player": None, "sysmon": None}
+         "player": None, "sysmon": None, "room": None}
 
 
 def status():
@@ -614,8 +615,49 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(code, payload, ctype)
 
+    def _room_file(self, name):
+        """A room correction clip, for MPD: it may ask for a part of the file (Range), so it can look around in it."""
+        f = room_mod.clip_file(name)
+        if f is None or not f.is_file():
+            return self._send(404, {"error": "not_found"})
+        size = f.stat().st_size
+        first, last = 0, size - 1
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", (self.headers.get("Range") or "").strip())
+        part = bool(m and (m[1] or m[2]))
+        if part:
+            if m[1]:
+                first, last = int(m[1]), min(int(m[2]) if m[2] else last, last)
+            else:
+                first = max(0, size - int(m[2]))
+            if first > last:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+        self.send_response(206 if part else 200)
+        self.send_header("Content-Type", "audio/flac")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(last - first + 1))
+        if part:
+            self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+        self.end_headers()
+        with open(f, "rb") as h:
+            h.seek(first)
+            left = last - first + 1
+            while left > 0:
+                chunk = h.read(min(65536, left))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
+        if url.path.startswith(room_mod.PATH):
+            return self._room_file(url.path[len(room_mod.PATH):])
+        if url.path.startswith("/api/room/"):
+            return self._send(*room_mod.handle(HOOKS["room"], "GET", url.path[len("/api/room/"):], {}))
         if url.path == "/api/player/stream":
             return self._stream()
         if url.path.startswith("/api/player/"):
@@ -655,6 +697,8 @@ class Handler(BaseHTTPRequestHandler):
             body = {}
         if self.path.startswith("/api/player/"):
             return self._player("POST", body if isinstance(body, dict) else {})
+        if self.path.startswith("/api/room/"):
+            return self._send(*room_mod.handle(HOOKS["room"], "POST", self.path[len("/api/room/"):], body if isinstance(body, dict) else {}))
         if self.path == "/api/selfupdate/start":
             ok, msg = selfupdate.start(embedder_running())
             return self._send(200 if ok else 409, {"ok": ok, "message": msg})

@@ -226,6 +226,7 @@ class Helper:
         self.retry_after = 0.0
         self.warned = set()
         self.score_of = collections.OrderedDict()       # song id -> the recommender's score when WE queued it
+        self.hold = False                                # room correction clips are playing (room.py): look away
         self.auto = self._load_auto()                    # keep the queue topped up with recommendations (page switch)
 
     @staticmethod
@@ -406,6 +407,11 @@ class Helper:
 
     def tick(self):
         st = self.c.status()
+        if self.hold:                                    # test clips are not listening: nothing is learned or queued
+            if self.cur:
+                self.track_playback(st, False)           # the interrupted song counts as stopped, never as skipped
+            self.prev, self.queue_ids = None, None       # start afresh afterwards
+            return
         try:
             self.observe(st)
         except (MPDError, OSError):

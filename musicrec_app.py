@@ -30,6 +30,7 @@ import config
 import logsetup
 import moode_helper
 import player as player_mod
+import room as room_mod
 import sysmon
 import server
 import taste
@@ -56,12 +57,13 @@ def build(args):
     else:
         log.info("MPD_HOST is not set: the moOde helper is off (recommender and control page only)")
 
-    player = None
+    player = room = None
     if args.mpd_host:
         player = player_mod.Player(args.mpd_host, args.mpd_port, args.mpd_password,
                                    pathmap=moode_helper.PathMap(args.mpd_prefix), suggest=state.suggest, starter=state.starter,
                                    rec_ids=(lambda: helper.added_ids) if helper else None, helper=helper)
         player.start()
+        room = room_mod.Room(player, helper, args.port, moode_web=player.moode_web).start()
 
     def server_info():
         h = server.api_health(state)
@@ -83,7 +85,7 @@ def build(args):
     monitor = sysmon.Sampler(data_dir=str(config.DATA)).start()
     webui.HOOKS.update(server=server_info, helper=helper_info, reload=reload_info, learning=state.learning_info,
                        learning_toggle=lambda on: (taste.set_enabled(on), state.refresh_taste()), player=player,
-                       sysmon=monitor)
+                       sysmon=monitor, room=room)
 
     class Handler(webui.Handler):
         def do_GET(self):
@@ -101,6 +103,8 @@ def build(args):
 
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     srv.daemon_threads = True
+    if room is not None:
+        room.port = srv.server_address[1]
     return srv, state, helper
 
 

@@ -22,6 +22,7 @@ class FakeMPD:
         self.events = []                      # (index, subsystem)
         self.fixed_volume = False
         self.fail_next = None
+        self.streams, self.gain, self.xfade, self.error = {}, "auto", 0, None      # http songs; ReplayGain; crossfade; last error
         self.commands = []                    # log of every command received
 
     # ---- model helpers (called with self.cv held)
@@ -31,7 +32,7 @@ class FakeMPD:
         self.cv.notify_all()
 
     def song_lines(self, uri, pos=None, qid=None):
-        s = self.songs.get(uri, {"file": uri})
+        s = self.songs.get(uri) or self.streams.get(uri, {"file": uri})
         out = [("file", uri)]
         for k, tag in (("Title", "title"), ("Artist", "artist"), ("Album", "album"), ("AlbumArtist", "albumartist"),
                        ("Track", "track")):
@@ -73,6 +74,10 @@ class FakeMPD:
             if cur:
                 out += [("song", self.pos), ("songid", cur["id"]), ("elapsed", self.elapsed),
                         ("duration", self.songs.get(cur["file"], {}).get("duration", 180.0))]
+            if self.xfade:
+                out.append(("xfade", self.xfade))
+            if self.error:
+                out.append(("error", self.error))
         elif cmd == "currentsong":
             cur = self.current()
             if cur:
@@ -93,7 +98,9 @@ class FakeMPD:
             self.emit("playlist")
         elif cmd == "addid":
             uri = a[0]
-            if uri not in self.songs:
+            if uri.startswith("http://"):
+                self.streams.setdefault(uri, {"file": uri, "duration": 31.3})
+            elif uri not in self.songs:
                 raise ValueError("No such song")
             entry = {"id": self.next_id, "file": uri}
             self.next_id += 1
@@ -159,8 +166,28 @@ class FakeMPD:
                 raise ValueError("No mixer")
             self.volume = int(a[0])
             self.emit("mixer")
+        elif cmd == "seekid":
+            k = next((k for k, q in enumerate(self.queue) if q["id"] == int(a[0])), None)
+            if k is None:
+                raise ValueError("No such song")
+            self.set_state("play", k, float(a[1]))
+        elif cmd == "addtagid":
+            uri = next(q["file"] for q in self.queue if q["id"] == int(a[0]))
+            if uri not in self.streams:
+                raise ValueError("Cannot edit tags of local file")
+            self.streams[uri][a[1].lower()] = a[2]
+        elif cmd == "crossfade":
+            self.xfade = int(a[0])
+            self.emit("options")
+        elif cmd == "replay_gain_status":
+            out = [("replay_gain_mode", self.gain)]
+        elif cmd == "replay_gain_mode":
+            self.gain = a[0]
+            self.emit("options")
+        elif cmd == "clearerror":
+            self.error = None
         elif cmd in self.opts:
-            self.opts[cmd] = int(a[0])
+            self.opts[cmd] = a[0] if a[0] == "oneshot" else int(a[0])
             self.emit("options")
         elif cmd == "lsinfo":
             d = a[0].strip("/") if a else ""

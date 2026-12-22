@@ -223,6 +223,13 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
 .errbox{padding:9px 11px;border-radius:8px;margin:10px 0;font-size:13px;background:color-mix(in srgb,var(--bad) 18%,var(--panel2));border:1px solid var(--bad)}
 .btnrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .peaks .kv span:last-child{text-align:right;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* ---- room correction helper */
+.lg-only{display:none}
+#v-room h1{font:700 26px/1.15 var(--brand);margin:4px 0 6px}#v-room .card{margin-top:12px}#v-room .card h2{margin:0 0 4px;font:600 17px/1.2 var(--brand)}
+#v-room p{margin:0 0 10px;max-width:70ch;line-height:1.5;color:var(--dim)}
+#v-room .clip{display:flex;align-items:center;gap:14px;flex-wrap:wrap}#v-room .clip .now{flex:1 1 200px;min-width:0;font-size:14px}
+#v-room .ck{display:flex;gap:10px;align-items:center;min-height:44px;cursor:pointer}#v-room .ck input{width:20px;height:20px;accent-color:var(--accent);flex:none}
+#v-room .two{display:grid;gap:0 12px;grid-template-columns:minmax(0,1fr)}@media (min-width:900px){#v-room .two{grid-template-columns:1fr 1fr}}
 /* ---- touch screens: bigger targets */
 @media (pointer:coarse){button{min-height:44px}.row{min-height:58px}input[type=range]{height:38px}.crumbs button{min-height:36px}}
 /* ---- phones held upright: tabs at the bottom (thumb reach), now-playing sized to fit the first screen */
@@ -265,7 +272,7 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
   .prodname{border-left:0;padding:0 6px;margin:0}
   nav{flex-direction:column;gap:4px;padding:0 12px;overflow:visible}
   nav button{display:flex;align-items:center;gap:12px;border:0;border-radius:10px;padding:10px 12px;min-height:44px;text-align:left;font-size:15px;color:var(--dim)}
-  nav button .i{display:block}
+  nav button .i{display:block}.lg-only{display:inline}
   nav button.on{background:var(--panel2);color:var(--text);font-weight:600}
   nav button.on .i{color:var(--accent)}
   #chip{position:fixed;left:16px;bottom:16px;width:256px;margin:0;border-radius:12px;min-height:44px;text-align:left;padding:0 12px 0 34px}
@@ -302,6 +309,7 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
 <symbol id="i-pl" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
 <symbol id="i-rec" viewBox="0 0 24 24"><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/></symbol>
 <symbol id="i-sys" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+<symbol id="i-room" viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4"/></symbol>
 <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5l13 7.5-13 7.5z"/></symbol>
 <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></symbol>
 <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></symbol>
@@ -328,6 +336,7 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
     <button data-v="playlists"><svg class="i ic" aria-hidden="true"><use href="#i-pl"/></svg><span>Playlists</span></button>
     <button data-v="rec"><svg class="i ic" aria-hidden="true"><use href="#i-rec"/></svg><span>Recommender</span></button>
     <button data-v="sys"><svg class="i ic" aria-hidden="true"><use href="#i-sys"/></svg><span>System</span></button>
+    <button data-v="room" aria-label="Room correction helper"><svg class="i ic" aria-hidden="true"><use href="#i-room"/></svg><span>Room<span class="lg-only"> correction helper</span></span></button>
   </nav>
 </header>
 <div id="banner"></div>
@@ -410,6 +419,23 @@ iframe{width:100%;height:calc(100vh - 140px);border:0;border-radius:var(--r);bac
       <div class="nodata" style="margin:6px auto 0;max-width:420px;line-height:1.5">Adds recommendations, a live system monitor and a faster player to the moOde audio player. Built to work with moOde; not an official moOde product.</div>
       <div class="nodata" id="aboutver" style="margin-top:10px">Version …</div>
       <div class="seg" id="themeseg" style="margin:14px auto 0;max-width:320px" role="group" aria-label="Appearance"><button data-t="auto">Auto</button><button data-t="light">Light</button><button data-t="dark">Dark</button></div>
+    </div>
+  </section>
+  <section id="v-room" class="view">
+    <h1>Room correction helper</h1>
+    <p>Plays the Calibrate Stereo test clips through moOde, so you measure the same path your music takes. The measuring is done by Calibrate Stereo on the computer with the microphone.</p>
+    <div id="rsession"></div>
+    <div class="card">
+      <h2>Before you play</h2>
+      <div id="rcam"></div>
+      <p>In moOde, switch off the equalisers, resampling and volume normalisation. Random, repeat, crossfade and ReplayGain are switched off here while you measure, and put back afterwards.</p>
+      <div class="vol" id="rvolrow" style="max-width:420px"><svg class="ic" aria-hidden="true"><use href="#i-vol"/></svg><input type="range" id="rvol" min="0" max="100" value="0" aria-label="Volume"><span id="rvnum" style="font:400 12px var(--mono);width:28px;text-align:right"></span></div>
+      <div class="nodata" id="rfixed" hidden>Volume is fixed in moOde: use your amplifier's volume control.</div>
+      <label class="ck"><input type="checkbox" id="rquiet"><span>The volume is turned well down. I will raise it slowly.</span></label>
+    </div>
+    <div class="two">
+      <div class="card"><h2>1 · Level check</h2><p>Pink noise: 15 seconds left, then 15 seconds right. Check the sides, then raise the volume to about 75–80 dB at the seat. After that, leave it alone.</p><div class="clip" data-clip="level"></div></div>
+      <div class="card"><h2>2 · Stereo sweep</h2><p>In Calibrate Stereo press Measure first, then play this. Play it once for every microphone position, and keep the room quiet.</p><div class="clip" data-clip="sweep"></div></div>
     </div>
   </section>
   <footer id="foot">© Avis Labs. Listen Deeper is a brand of Avis Labs.<span id="footver"></span></footer>
@@ -554,7 +580,7 @@ const BLANK="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABA
 function setArt(uri){
   const img=$("art");
   const blank=()=>{img.onload=img.onerror=null;img.classList.remove("loading");img.classList.add("noart");img.removeAttribute("srcset");img.src=BLANK};
-  if(!uri){blank();return}
+  if(!uri||uri.includes("/api/room/file/")){blank();return}                 /* the room correction clips have no cover */
   img.classList.remove("noart");img.classList.add("loading");                               /* a shimmer shows while the picture is fetched; the text is already there */
   img.onload=()=>{img.onload=img.onerror=null;img.classList.remove("loading")};
   img.onerror=blank;
@@ -1119,6 +1145,63 @@ $("upd").addEventListener("click",async e=>{
 });
 setInterval(()=>{if(curView==="sys"&&(UPD.waiting||(UPD.d&&UPD.d.running)))loadUpd(false)},1500);
 
+/* ---------------------------------------------------------------- room correction helper */
+let RM={d:null,at:0,busy:false,drag:false,seq:0};
+async function rapi(name,body){
+  const my=++RM.seq;
+  const r=await fetch("/api/room/"+name,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json","X-Requested-With":"musicrec-ui"},body:JSON.stringify(body)});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.message||("Error "+r.status));
+  if(my===RM.seq){RM.d=j;RM.at=performance.now();renderRoom()}                    /* an older, slower answer is dropped */
+}
+async function ract(name,body){
+  if(RM.busy)return;RM.busy=true;renderRoom();
+  try{await rapi(name,body)}catch(e){toast(e.message||"No connection to the page server",true);await rapi("state").catch(()=>{})}
+  RM.busy=false;renderRoom();
+}
+function pollRoom(){if(curView==="room"&&!document.hidden&&!RM.busy)rapi("state").catch(e=>{if(!RM.d)$("rsession").innerHTML=`<div class="errbox">${esc(e.message)}</div>`})}
+setInterval(pollRoom,1000);
+function renderRoom(){
+  const d=RM.d;if(!d)return;
+  const live=d.status==="playing"||d.status==="paused",c=d.camilla;
+  $("rcam").innerHTML=c==null?'<p>CamillaDSP must be off while you measure, and on when you verify a correction.</p>'
+    :c.toLowerCase()==="off"?'<p>CamillaDSP is off: right for measuring. To verify a correction, switch it on in moOde first.</p>'
+    :`<div class="warnbox">CamillaDSP is on (<b>${esc(c)}</b>). That is right for verifying a correction. For a new measurement, switch it off in moOde first.</div>`;
+  $("rvolrow").style.display=d.volume==null?"none":"flex";$("rfixed").hidden=d.volume!=null;
+  if(d.volume!=null&&!RM.drag){$("rvol").value=d.volume;$("rvnum").textContent=d.volume}
+  $("rsession").innerHTML=(d.session?`<div class="card"><h2>${live?"Measuring":"Ready for the next clip"}</h2><p>${d.interrupted?`“${esc(d.interrupted)}” was interrupted. `:""}The recommender is on hold and nothing here counts towards your taste.</p><div class="btnrow">${d.interrupted?'<button class="primary" data-r="resume">Finish and resume music</button>':""}<button data-r="finish"${d.interrupted?"":' class="primary"'}>Finish</button></div></div>`:"")
+    +(d.message?`<div class="errbox">${esc(d.message)}</div>`:"");
+  document.querySelectorAll("#v-room .clip").forEach(el=>{
+    const id=el.dataset.clip,on=live&&d.clip===id;
+    if(!el.firstChild)el.innerHTML='<button></button><div class="now" aria-live="polite"><div></div><div class="meter"><b style="width:0"></b></div></div>';
+    const b=el.querySelector("button"),was=d.clip===id&&!live?d.status:"";
+    b.textContent=on?"Stop":"Play";b.className=on?"":"primary";b.disabled=RM.busy||(!on&&!$("rquiet").checked);b.dataset.r=on?"stop":"play";
+    el.querySelector(".meter").style.visibility=on?"visible":"hidden";
+    if(!on)el.querySelector(".now>div").textContent=was==="done"?"Finished.":was==="stopped"?"Stopped before the end.":!$("rquiet").checked?"Tick the volume box first.":"";
+  });
+  const bad=live&&!d.rate_ok;let w=$("rrate");
+  if(bad&&!w){w=document.createElement("div");w.id="rrate";w.className="errbox";$("rsession").after(w)}
+  if(w){if(bad)w.textContent="The player is resampling this clip ("+audioOf(d.audio)+" instead of 48 kHz). Switch resampling off in moOde and repeat.";else w.remove()}
+  roomTick();
+}
+function roomTick(){
+  const d=RM.d;if(!d||curView!=="room"||!(d.status==="playing"||d.status==="paused"))return;
+  const k=d.clips.find(x=>x.id===d.clip),el=document.querySelector(`#v-room .clip[data-clip="${d.clip}"]`);if(!k||!el||!el.firstChild)return;
+  const t=Math.min(k.duration,d.elapsed+(d.status==="playing"?(performance.now()-RM.at)/1000:0));
+  const p=k.parts.find(q=>t>=q[0]&&t<q[1]),x=d.status==="paused"?"Paused: stop and play it again":p?p[2]:"Silence",n=el.querySelector(".now>div");
+  if(n.textContent!==x)n.textContent=x;
+  el.querySelector(".meter b").style.width=(100*t/k.duration)+"%";
+}
+setInterval(roomTick,250);
+$("v-room").addEventListener("click",e=>{
+  const b=e.target.closest("[data-r]");if(!b)return;const a=b.dataset.r;
+  if(a==="play")ract("play",{clip:b.closest(".clip").dataset.clip});else if(a==="stop")ract("stop",{});else ract("finish",{resume:a==="resume"});
+});
+$("rquiet").onchange=renderRoom;
+let rvT=0;
+$("rvol").addEventListener("input",()=>{RM.drag=true;$("rvnum").textContent=$("rvol").value;const n=Date.now();if(n-rvT>120){rvT=n;cmd("volume",{volume:+$("rvol").value})}});
+$("rvol").addEventListener("change",()=>{cmd("volume",{volume:+$("rvol").value});setTimeout(()=>RM.drag=false,1200)});
+
 /* ---------------------------------------------------------------- tabs */
 let curView="player";const loaded={};
 function show(v){
@@ -1131,6 +1214,7 @@ function show(v){
   if(v==="library"&&!loaded.lib){loaded.lib=1;browse("")}
   if(v==="playlists"&&!loaded.pl){loaded.pl=1;loadPlaylists(null)}
   if(v==="sys"){renderSys(SYS.d&&SYS.d.hist?SYS.d:null);pollSys(true);renderUpd();loadUpd(false)}
+  if(v==="room"){renderRoom();pollRoom()}
   history.replaceState(null,"","#"+v);
   window.scrollTo(0,0);
 }
@@ -1142,10 +1226,10 @@ $("mini").addEventListener("click",()=>{if(!miniBtn)show("player")});
 $("mini").querySelector(".t").addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();show("player")}});
 /* the logo goes to the Player, and the address bar / back button follow the page (the hash used to change without the page changing) */
 $("brand").addEventListener("click",e=>{e.preventDefault();show("player")});
-addEventListener("hashchange",()=>{const v=location.hash.slice(1);if(["player","library","playlists","rec","sys"].includes(v)&&v!==curView)show(v)});
+addEventListener("hashchange",()=>{const v=location.hash.slice(1);if(["player","library","playlists","rec","sys","room"].includes(v)&&v!==curView)show(v)});
 $("recf").onload=()=>{if($("recf").getAttribute("src"))$("recload").style.display="none"};
 $("queue").innerHTML=skel(6);$("lib").innerHTML=skel(8);$("pl").innerHTML=skel(5);
-const hv=location.hash.slice(1);if(["library","playlists","rec","sys"].includes(hv))show(hv);
+const hv=location.hash.slice(1);if(["library","playlists","rec","sys","room"].includes(hv))show(hv);
 pollSys(false);
 loadAuto();
 connect();
