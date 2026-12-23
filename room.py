@@ -10,8 +10,8 @@ real player, DAC and amplifier. The measuring itself is done by Calibrate Stereo
 The first play starts a "session": the song that was playing is remembered, and random, repeat, single, consume, crossfade and
 ReplayGain (each would spoil a measurement) are noted and switched off. The session ends with Finish, when something else
 is played, or after 30 minutes without a clip; then the clip leaves the queue and the settings come back. The note is a file, so
-this also works after a restart. During a session the recommender is on hold: an interrupted song is not a skip, and nothing is
-queued behind a clip.
+this also works after a restart. During a session the recommender is on hold: an interrupted song is not a skip, nothing is
+queued behind a clip, and nothing is recalculated. update.py sees the note and does not scan or embed either.
 """
 import json
 import logging
@@ -45,7 +45,8 @@ CLIPS = {
 
 
 class Room:
-    def __init__(self, player, helper=None, port=8780, note=None, moode_web=None):
+    def __init__(self, player, helper=None, port=8780, note=None, moode_web=None, state=None):
+        self.background = state             # server.State: its background work stops too
         self.player, self.helper, self.port = player, helper, port
         self.note = note or config.DATA / "roomcorrection.json"
         self.moode_web = moode_web
@@ -79,6 +80,8 @@ class Room:
     def _hold(self, on):
         if self.helper is not None:
             self.helper.hold = bool(on)
+        if self.background is not None:
+            self.background.quiet = bool(on)
 
     # ---- where MPD finds the clips
     def base_url(self):

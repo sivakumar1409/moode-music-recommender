@@ -62,8 +62,15 @@ def main():
     threading.Thread(target=moode.serve_forever, daemon=True).start()
 
     pl = P.Player("127.0.0.1", port, moode_web="")
+    import server
+    import update
+    state = server.State("none")
+    work = []
+    state.reload = state.check_drives = state.refresh_taste = lambda *a: work.append(1)
+    server.TASTE_CHECK_SECONDS, state.taste_sig = 0.05, "changed"
+    threading.Thread(target=state.watch, daemon=True).start()
     R.LOAD_SECONDS = 0.4
-    room = R.Room(pl, helper, moode_web=f"http://127.0.0.1:{moode.server_address[1]}").start()
+    room = R.Room(pl, helper, state=state, moode_web=f"http://127.0.0.1:{moode.server_address[1]}").start()
     webui.HOOKS["room"] = room
     web = ThreadingHTTPServer(("127.0.0.1", 0), webui.Handler)
     web.daemon_threads = True
@@ -123,6 +130,11 @@ def main():
     check(len(plays()) == 1 and not helper.skipped, "the clip itself is not logged and nothing is disliked")
     check(len(asked) == asks and len(pl.queue()) == 5, "nothing is queued behind the clip")
 
+    time.sleep(0.2)
+    n = len(work)
+    time.sleep(0.4)
+    check(n and len(work) == n, "the background work of the recommender stands still")
+    check(update.room_correction_open(), "and no scan or embedding may start")
     print("one clip after another")
     room.started -= 60
     end()
@@ -152,6 +164,10 @@ def main():
     check([q["uri"] for q in pl.queue()][:4] == FILES[:4] and not any(R.PATH in q["uri"] for q in pl.queue()), "the queue is as it was")
     check(not st["session"] and not room.note.exists(), "the session is closed")
     wait_for(lambda: helper.cur and helper.cur["rel"] == "Album A/01 Alpha.flac", "the recommender follows the music again")
+
+    n = len(work)
+    wait_for(lambda: len(work) > n, "the background work goes on afterwards")
+    check(not update.room_correction_open(), "and scanning is allowed again")
 
     print("things that go differently")
     room.play("sweep")

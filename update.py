@@ -127,6 +127,14 @@ def log(msg):
         pass
 
 
+def room_correction_open():
+    """A room correction session (room.py) is open: its note exists. An old note (the program was off) does not count."""
+    try:
+        return time.time() - (config.DATA / "roomcorrection.json").stat().st_mtime < 3 * 3600
+    except OSError:
+        return False
+
+
 class Playback:
     """Asks MPD (moOde's player) whether music is playing. Without MPD_HOST there is nothing to ask."""
 
@@ -139,6 +147,8 @@ class Playback:
 
     def is_playing(self):
         """True / False, or None when the player cannot be reached (callers treat that as 'not playing')."""
+        if room_correction_open():                               # also between two sweeps, when nothing plays
+            return True
         if not self.enabled:
             return False
         try:

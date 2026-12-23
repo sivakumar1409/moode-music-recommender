@@ -63,7 +63,7 @@ def build(args):
                                    pathmap=moode_helper.PathMap(args.mpd_prefix), suggest=state.suggest, starter=state.starter,
                                    rec_ids=(lambda: helper.added_ids) if helper else None, helper=helper)
         player.start()
-        room = room_mod.Room(player, helper, args.port, moode_web=player.moode_web).start()
+        room = room_mod.Room(player, helper, args.port, moode_web=player.moode_web, state=state).start()
 
     def server_info():
         h = server.api_health(state)
