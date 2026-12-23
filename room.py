@@ -2,7 +2,7 @@
 real player, DAC and amplifier. The measuring itself is done by Calibrate Stereo (`cstereo`) on the computer with the microphone.
 
   GET  /api/room/state               what is playing, how far, and what to look out for
-  GET  /api/room/file/<name>         the clips; MPD streams them from here, so nothing has to be copied to the music library
+  GET  /api/room/file/<name>         the clips, for an MPD that cannot be given a file (see _add)
   POST /api/room/play    {clip}      "level" or "sweep"
   POST /api/room/stop
   POST /api/room/finish  {resume}    put everything back; resume: carry on with the song that was interrupted
@@ -15,15 +15,20 @@ queued behind a clip, and nothing is recalculated. update.py sees the note and d
 """
 import json
 import logging
+import os
+import shutil
 import socket
 import threading
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
-from mpd import CommandError
+from mpd import CommandError, MPDClient
+from mpd import ConnectionError as MPDConnectionError
 
 import config
+import covers
 from player import PlayerError, num
 
 log = logging.getLogger("musicrec.room")
@@ -31,6 +36,12 @@ FOLDER = config.ROOT / "assets" / "room"
 PATH = "/api/room/file/"
 IDLE_SECONDS = 1800
 RATE = "48000"
+# A clip streamed from this program (http) made MPD run dry in the middle of a sweep on a Pi that was otherwise idle, so MPD gets a
+# real file wherever that is possible: from memory over its local socket, else from the SD card's folder in the music library.
+SHM = Path("/dev/shm")
+SUBDIR = "room-correction-clips"
+SOCKETS = ("/run/mpd/socket", "/var/run/mpd/socket")
+LIBRARY_SECONDS = 8.0
 LOAD_SECONDS = 3.0                      # paused at the start so that MPD fills its buffer before anything is heard
 
 # parts: (from, to, what is heard), in seconds. The clips are made by calibrate-stereo (stereo_app/measure.py) and must stay the
@@ -56,6 +67,7 @@ class Room:
         self.started = self.last = time.time()
         self.cdsp, self.cdsp_at, self.cdsp_busy = None, 0.0, False
         self.wake = threading.Event()
+        self.source = None                  # memory | library | network: where MPD reads the clip from
         self.turn = 0                       # counts the plays, so a late start never touches a newer one
         self.saved = self._read_note()      # a session that was open when the program stopped
         self._hold(self.saved is not None)
@@ -97,7 +109,96 @@ class Room:
 
     @staticmethod
     def _ours(entry):
-        return PATH in str((entry or {}).get("file", ""))
+        uri = str((entry or {}).get("file", ""))
+        return PATH in uri or f"{SUBDIR}/" in uri and uri.rsplit("/", 1)[-1] in {v["file"] for v in CLIPS.values()}
+
+    def _mpd_is_here(self):
+        """MPD runs on this machine: the address used to reach it is also our own."""
+        try:
+            with socket.create_connection((self.player.host, self.player.port), timeout=3) as s:
+                return s.getsockname()[0] == s.getpeername()[0]
+        except OSError:
+            return False
+
+    @staticmethod
+    def _copy(folder, name):
+        """The clip in `folder`, readable for MPD's own user."""
+        folder.mkdir(exist_ok=True)
+        folder.chmod(0o755)
+        to = folder / name
+        src = FOLDER / name
+        if not to.is_file() or to.read_bytes() != src.read_bytes():
+            tmp = folder / f".{name}.tmp"
+            shutil.copyfile(src, tmp)
+            tmp.chmod(0o644)
+            tmp.replace(to)
+        return to
+
+    def _add_from_memory(self, name):
+        """MPD plays files from outside its library only for programs that use its local socket. -> song id"""
+        for path in SOCKETS:
+            if not Path(path).is_socket():
+                continue
+            c = MPDClient()
+            c.timeout = 10
+            try:
+                c.connect(path)
+                if self.player.password:
+                    c.password(self.player.password)
+                return c.addid("file://" + str(self._copy(SHM / SUBDIR, name)))
+            finally:
+                try:
+                    c.disconnect()
+                except Exception:
+                    pass
+        raise OSError("MPD has no local socket")
+
+    def _library_folder(self):
+        return Path(covers._mpd_music_dir()) / "SDCARD"
+
+    def _add_from_library(self, c, name):
+        """Through the music library: a folder on the SD card, there only while the session is open. -> song id"""
+        top = self._library_folder()
+        if not top.is_dir() or not os.access(top, os.W_OK):
+            raise OSError(f"cannot write to {top}")
+        self._copy(top / SUBDIR, name)
+        c.update(f"SDCARD/{SUBDIR}")
+        end = time.time() + LIBRARY_SECONDS
+        while True:
+            try:
+                return c.addid(f"SDCARD/{SUBDIR}/{name}")
+            except CommandError:                                   # not read in yet
+                if time.time() > end:
+                    raise
+                time.sleep(0.3)
+
+    def _clean_up(self, c):
+        """Remove the copies. Only the clips' own names, and the folder only when nothing else is in it."""
+        for folder, library in ((SHM / SUBDIR, False), (self._library_folder() / SUBDIR, True)):
+            if not folder.is_dir():
+                continue
+            try:
+                for v in CLIPS.values():
+                    (folder / v["file"]).unlink(missing_ok=True)
+                folder.rmdir()
+            except OSError as e:
+                log.warning("could not remove %s: %s", folder, e)
+            if library:
+                self._try(c.update, "SDCARD")
+
+    def _add(self, c, name):
+        """-> (song id, where MPD reads the clip from)"""
+        ways = [("network", lambda: c.addid(self.base_url() + PATH + name))]
+        if self._mpd_is_here():
+            ways = [("memory", lambda: self._add_from_memory(name)), ("library", lambda: self._add_from_library(c, name))] + ways
+        for i, (how, add) in enumerate(ways):
+            try:
+                new = add()
+                return int(new["id"] if isinstance(new, dict) else new), how
+            except (CommandError, MPDConnectionError, OSError) as e:
+                if i == len(ways) - 1:
+                    raise
+                log.info("not playing from %s: %s", how, e)
 
     # ---- MPD steps
     @staticmethod
@@ -134,7 +235,6 @@ class Room:
         info = CLIPS[clip]
         if not (FOLDER / info["file"]).is_file():
             raise PlayerError("the test clips are missing from this installation (assets/room)", 500)
-        url = self.base_url() + PATH + info["file"]
 
         def run(c):
             if self.saved is None:
@@ -146,8 +246,7 @@ class Room:
             c.stop()
             self._remove_clips(c)
             self._try(c.clearerror)
-            new = c.addid(url)
-            new = int(new["id"] if isinstance(new, dict) else new)
+            new, self.source = self._add(c, info["file"])
             self._try(c.addtagid, new, "Title", info["title"])
             self._try(c.addtagid, new, "Artist", "Room correction")
             c.playid(new)
@@ -169,7 +268,7 @@ class Room:
             self.turn += 1
             threading.Thread(target=self._go, args=(self.turn,), daemon=True).start()
         self.wake.set()
-        log.info("playing %s (%s)", clip, url)
+        log.info("playing %s from %s", clip, self.source)
         return self.state()
 
     def _go(self, turn):
@@ -206,6 +305,7 @@ class Room:
                 if not leave_playing and self._ours(c.currentsong()):
                     c.stop()
                 self._remove_clips(c)
+                self._clean_up(c)
                 self._set_modes(c, s["modes"])
                 if resume and not leave_playing and s.get("songid") is not None:
                     if any(str(e.get("id")) == str(s["songid"]) for e in c.playlistinfo()):
@@ -287,7 +387,7 @@ class Room:
             audio = st.get("audio", "") if live else ""
             vol = st.get("volume")
             return {"clips": [dict(id=k, title=v["title"], duration=v["duration"], parts=v["parts"]) for k, v in CLIPS.items()],
-                    "clip": self.clip, "status": self.status, "message": self.message, "elapsed": num(st.get("elapsed")) if live else 0.0,
+                    "clip": self.clip, "source": self.source if live else None, "status": self.status, "message": self.message, "elapsed": num(st.get("elapsed")) if live else 0.0,
                     "audio": audio, "rate_ok": not audio or audio.split(":")[0] == RATE,
                     "volume": int(vol) if vol not in (None, "-1") else None, "session": s is not None,
                     "interrupted": s["title"] if s and s.get("was") in ("play", "pause") and s.get("songid") is not None else None,

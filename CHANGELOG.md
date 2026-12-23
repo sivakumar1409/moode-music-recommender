@@ -9,6 +9,7 @@ major = changes that need action from you (for example a change of data format).
 - A new page, "Room correction helper", plays the two test clips of Calibrate Stereo (level check and stereo sweep) through moOde, so there is nothing to copy to the music library and the measurement goes through your real player, DAC and amplifier. It shows which speaker plays, warns when the player resamples the clip, and shows whether CamillaDSP is on.
 - While you measure, random, repeat, single, consume, crossfade and ReplayGain are switched off and the recommender is on hold: the song you interrupted does not count as a skip, and nothing is queued behind a clip. "Finish and resume music" puts everything back and carries on with that song. This also happens by itself when you play something else, or after 30 minutes.
 - A clip is loaded for 3 seconds before it sounds, and the sweep starts with 6 seconds of silence: the player could run dry for a moment just after starting, which put a short pause into the sweep and made the measurement unusable.
+- The clips are handed to the player as real files (from memory, or from a temporary folder on the SD card) instead of being streamed to it. Streaming could run dry in the middle of a sweep.
 - Nothing heavy runs on the Pi during a session: no learning, no reloading, no scanning or embedding. Work like that could make the sweep drop out.
 
 ## 1.0.8 - 2026-12-16

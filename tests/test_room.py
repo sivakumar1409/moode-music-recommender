@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="room-"))
-os.environ.update(MUSICREC_DATA=str(TMP), MUSICREC_ENV="/nonexistent")
+os.environ.update(MUSICREC_DATA=str(TMP), MUSICREC_ENV="/nonexistent", MUSICREC_MPD_MUSIC_DIR=str(TMP / "music"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_mpd  # noqa: E402
@@ -69,7 +69,8 @@ def main():
     state.reload = state.check_drives = state.refresh_taste = lambda *a: work.append(1)
     server.TASTE_CHECK_SECONDS, state.taste_sig = 0.05, "changed"
     threading.Thread(target=state.watch, daemon=True).start()
-    R.LOAD_SECONDS = 0.4
+    R.LOAD_SECONDS, R.SOCKETS, R.SHM = 0.4, (), TMP / "shm"
+    R.SHM.mkdir()
     room = R.Room(pl, helper, state=state, moode_web=f"http://127.0.0.1:{moode.server_address[1]}").start()
     webui.HOOKS["room"] = room
     web = ThreadingHTTPServer(("127.0.0.1", 0), webui.Handler)
@@ -121,7 +122,7 @@ def main():
     st = room.state()
     with mpd.cv:
         cur, opts, ver = mpd.current(), dict(mpd.opts), (mpd.xfade, mpd.gain)
-    check(cur["file"] == base + R.PATH + R.CLIPS["level"]["file"] and mpd.state == "play", "the clip plays, streamed from this program")
+    check(cur["file"] == base + R.PATH + R.CLIPS["level"]["file"] and mpd.state == "play" and st["source"] == "network", "without a socket or an SD card folder the clip is streamed from this program")
     check(opts == {"repeat": 0, "random": 0, "single": 1, "consume": 0} and ver == (0, "off"), "repeat, consume, crossfade and ReplayGain are off, single is on")
     check(st["status"] == "playing" and st["session"] and st["interrupted"] == "Alpha", "the page is told what was interrupted")
     check(pl.state()["song"]["title"] == R.CLIPS["level"]["title"], "the player shows a readable title")
@@ -168,6 +169,22 @@ def main():
     n = len(work)
     wait_for(lambda: len(work) > n, "the background work goes on afterwards")
     check(not update.room_correction_open(), "and scanning is allowed again")
+
+    print("from the SD card's folder in the library")
+    top = TMP / "music" / "SDCARD"
+    top.mkdir(parents=True)
+    room.play("sweep")
+    cur = mpd.current()["file"]
+    check(cur == f"SDCARD/{R.SUBDIR}/{R.CLIPS['sweep']['file']}" and room.state()["source"] == "library" and room._ours({"file": cur}), "the clip is copied there and played as a file")
+    check(audio_md5((TMP / "music" / cur).read_bytes()) == AUDIO_MD5["sweep"], "unchanged")
+    (top / R.SUBDIR / "mine.flac").write_bytes(b"x")
+    room.finish(True)
+    check([p.name for p in (top / R.SUBDIR).iterdir()] == ["mine.flac"] and len(pl.queue()) == 4, "afterwards the copy is gone, someone else's file is not")
+    (top / R.SUBDIR / "mine.flac").unlink()
+    room.play("sweep")
+    room.finish(True)
+    check(top.is_dir() and not list(top.iterdir()), "and nor is an empty folder left behind")
+    top.rmdir()
 
     print("things that go differently")
     room.play("sweep")

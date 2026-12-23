@@ -581,7 +581,7 @@ const BLANK="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABA
 function setArt(uri){
   const img=$("art");
   const blank=()=>{img.onload=img.onerror=null;img.classList.remove("loading");img.classList.add("noart");img.removeAttribute("srcset");img.src=BLANK};
-  if(!uri||uri.includes("/api/room/file/")){blank();return}                 /* the room correction clips have no cover */
+  if(!uri||/\/api\/room\/file\/|room-correction-clips\//.test(uri)){blank();return}                 /* the room correction clips have no cover */
   img.classList.remove("noart");img.classList.add("loading");                               /* a shimmer shows while the picture is fetched; the text is already there */
   img.onload=()=>{img.onload=img.onerror=null;img.classList.remove("loading")};
   img.onerror=blank;
@@ -1170,7 +1170,7 @@ function renderRoom(){
     :`<div class="warnbox">CamillaDSP is on (<b>${esc(c)}</b>). That is right for verifying a correction. For a new measurement, switch it off in moOde first.</div>`;
   $("rvolrow").style.display=d.volume==null?"none":"flex";$("rfixed").hidden=d.volume!=null;
   if(d.volume!=null&&!RM.drag){$("rvol").value=d.volume;$("rvnum").textContent=d.volume}
-  $("rsession").innerHTML=(d.session?`<div class="card"><h2>${live?"Measuring":"Ready for the next clip"}</h2><p>${d.interrupted?`“${esc(d.interrupted)}” was interrupted. `:""}The recommender is on hold and nothing here counts towards your taste.</p><div class="btnrow">${d.interrupted?'<button class="primary" data-r="resume">Finish and resume music</button>':""}<button data-r="finish"${d.interrupted?"":' class="primary"'}>Finish</button></div></div>`:"")
+  $("rsession").innerHTML=(d.session?`<div class="card"><h2>${live?"Measuring":"Ready for the next clip"}</h2><p>${d.interrupted?`“${esc(d.interrupted)}” was interrupted. `:""}The recommender is on hold and nothing here counts towards your taste.</p>${{memory:"<p class=\"sub\">The player reads the clip from memory.</p>",library:"<p class=\"sub\">The player reads the clip from the SD card.</p>",network:"<p class=\"sub\">The player reads the clip over the network: listen for dropouts.</p>"}[d.source]||""}<div class="btnrow">${d.interrupted?'<button class="primary" data-r="resume">Finish and resume music</button>':""}<button data-r="finish"${d.interrupted?"":' class="primary"'}>Finish</button></div></div>`:"")
     +(d.message?`<div class="errbox">${esc(d.message)}</div>`:"");
   document.querySelectorAll("#v-room .clip").forEach(el=>{
     const id=el.dataset.clip,on=live&&d.clip===id;

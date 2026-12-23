@@ -1,5 +1,6 @@
 """A small but real MPD server (speaks the protocol on a local port) for the player tests: library with tags,
 queue, playback state, playlists, options, idle, cover art. Not a full MPD, just what the player page uses."""
+import os
 import shlex
 import socketserver
 import threading
@@ -96,6 +97,13 @@ class FakeMPD:
                 raise ValueError("No such directory")
             self.version += 1
             self.emit("playlist")
+        elif cmd == "update":                  # reads the test's own music folder, like MPD does
+            top = os.environ.get("MUSICREC_MPD_MUSIC_DIR")
+            for d, _, names in os.walk(os.path.join(top, a[0] if a else "")) if top else ():
+                for n in names:
+                    uri = os.path.relpath(os.path.join(d, n), top)
+                    self.songs.setdefault(uri, {"file": uri, "title": n, "duration": 31.3})
+            out.append(("updating_db", 1))
         elif cmd == "addid":
             uri = a[0]
             if uri.startswith("http://"):
