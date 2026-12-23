@@ -12,6 +12,11 @@ for u in musicrec.service musicrec-ui.service musicrec-helper.service musicrec-s
 done
 bash "$PROJECT/deploy/alias.sh" remove >/dev/null 2>&1 || true      # the address with no port number
 systemctl daemon-reload
+MPD_MUSIC="$(awk '$1=="music_directory"{gsub(/"/,"",$2); print $2; exit}' /etc/mpd.conf 2>/dev/null || true)"
+if [ -n "$MPD_MUSIC" ] && [ -d "$MPD_MUSIC/room-correction-clips" ]; then
+  rm -f "$MPD_MUSIC/room-correction-clips/1_level_check_left_then_right.flac" "$MPD_MUSIC/room-correction-clips/2_stereo_sweep_48k.flac"
+  rmdir "$MPD_MUSIC/room-correction-clips" 2>/dev/null || true
+fi
 rm -f /usr/local/bin/musicrec /etc/sudoers.d/musicrec /etc/sudoers.d/musicrec-ui
 echo "services removed."
 if [ "${1:-}" = "--purge" ]; then

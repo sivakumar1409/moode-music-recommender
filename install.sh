@@ -239,6 +239,15 @@ SUDO
     install -m 440 -o root -g root "$SUDOERS_TMP" /etc/sudoers.d/musicrec
   else warn "could not install the sudo rule for the control page; it will start the embedder without the service limits"; fi
   rm -f "$SUDOERS_TMP"
+  # the Room correction helper gives MPD its two test clips as files, through a folder in MPD's own music folder (empty outside a
+  # session). Only when MPD runs on this machine; without it the clips are streamed, which can drop out.
+  MPD_MUSIC="$(awk '$1=="music_directory"{gsub(/"/,"",$2); print $2; exit}' /etc/mpd.conf 2>/dev/null || true)"
+  if [ -n "$MPD_MUSIC" ] && [ -d "$MPD_MUSIC" ]; then
+    CLIPS_DIR="$MPD_MUSIC/room-correction-clips"
+    if [ -L "$CLIPS_DIR" ] || ! install -d -m 755 -o "$RUN_USER" "$CLIPS_DIR"; then
+      warn "could not make $CLIPS_DIR; the room correction clips will be streamed"
+    else echo "room correction clips: $CLIPS_DIR"; fi
+  fi
   systemctl daemon-reload
   systemctl enable musicrec.service
   systemctl restart musicrec.service                   # also picks up changed settings on a re-install

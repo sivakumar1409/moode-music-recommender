@@ -37,7 +37,8 @@ PATH = "/api/room/file/"
 IDLE_SECONDS = 1800
 RATE = "48000"
 # A clip streamed from this program (http) made MPD run dry in the middle of a sweep on a Pi that was otherwise idle, so MPD gets a
-# real file wherever that is possible: from memory over its local socket, else from the SD card's folder in the music library.
+# real file wherever that is possible: from memory over its local socket, else from a folder in
+# MPD's music folder that install.sh makes for this program (moOde has no local socket, and only root can write there).
 SHM = Path("/dev/shm")
 SUBDIR = "room-correction-clips"
 SOCKETS = ("/run/mpd/socket", "/var/run/mpd/socket")
@@ -123,8 +124,9 @@ class Room:
     @staticmethod
     def _copy(folder, name):
         """The clip in `folder`, readable for MPD's own user."""
-        folder.mkdir(exist_ok=True)
-        folder.chmod(0o755)
+        if not folder.is_dir():
+            folder.mkdir()
+            folder.chmod(0o755)
         to = folder / name
         src = FOLDER / name
         if not to.is_file() or to.read_bytes() != src.read_bytes():
@@ -154,37 +156,38 @@ class Room:
         raise OSError("MPD has no local socket")
 
     def _library_folder(self):
-        return Path(covers._mpd_music_dir()) / "SDCARD"
+        return Path(covers._mpd_music_dir()) / SUBDIR
 
     def _add_from_library(self, c, name):
-        """Through the music library: a folder on the SD card, there only while the session is open. -> song id"""
+        """Through the music library: the clips are in it only while the session is open. -> song id"""
         top = self._library_folder()
         if not top.is_dir() or not os.access(top, os.W_OK):
             raise OSError(f"cannot write to {top}")
-        self._copy(top / SUBDIR, name)
-        c.update(f"SDCARD/{SUBDIR}")
+        self._copy(top, name)
+        c.update(SUBDIR)
         end = time.time() + LIBRARY_SECONDS
         while True:
             try:
-                return c.addid(f"SDCARD/{SUBDIR}/{name}")
+                return c.addid(f"{SUBDIR}/{name}")
             except CommandError:                                   # not read in yet
                 if time.time() > end:
                     raise
                 time.sleep(0.3)
 
     def _clean_up(self, c):
-        """Remove the copies. Only the clips' own names, and the folder only when nothing else is in it."""
-        for folder, library in ((SHM / SUBDIR, False), (self._library_folder() / SUBDIR, True)):
+        """Remove the copies: only the clips' own names. The library folder stays, empty, for the next time."""
+        for folder, library in ((SHM / SUBDIR, False), (self._library_folder(), True)):
             if not folder.is_dir():
                 continue
             try:
                 for v in CLIPS.values():
                     (folder / v["file"]).unlink(missing_ok=True)
-                folder.rmdir()
+                if not library:
+                    folder.rmdir()
             except OSError as e:
                 log.warning("could not remove %s: %s", folder, e)
             if library:
-                self._try(c.update, "SDCARD")
+                self._try(c.update, SUBDIR)
 
     def _add(self, c, name):
         """-> (song id, where MPD reads the clip from)"""

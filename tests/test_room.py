@@ -122,7 +122,7 @@ def main():
     st = room.state()
     with mpd.cv:
         cur, opts, ver = mpd.current(), dict(mpd.opts), (mpd.xfade, mpd.gain)
-    check(cur["file"] == base + R.PATH + R.CLIPS["level"]["file"] and mpd.state == "play" and st["source"] == "network", "without a socket or an SD card folder the clip is streamed from this program")
+    check(cur["file"] == base + R.PATH + R.CLIPS["level"]["file"] and mpd.state == "play" and st["source"] == "network", "without a socket or a folder in the library the clip is streamed from this program")
     check(opts == {"repeat": 0, "random": 0, "single": 1, "consume": 0} and ver == (0, "off"), "repeat, consume, crossfade and ReplayGain are off, single is on")
     check(st["status"] == "playing" and st["session"] and st["interrupted"] == "Alpha", "the page is told what was interrupted")
     check(pl.state()["song"]["title"] == R.CLIPS["level"]["title"], "the player shows a readable title")
@@ -170,20 +170,20 @@ def main():
     wait_for(lambda: len(work) > n, "the background work goes on afterwards")
     check(not update.room_correction_open(), "and scanning is allowed again")
 
-    print("from the SD card's folder in the library")
-    top = TMP / "music" / "SDCARD"
+    print("from this program's folder in the library")
+    top = TMP / "music" / R.SUBDIR
     top.mkdir(parents=True)
     room.play("sweep")
     cur = mpd.current()["file"]
-    check(cur == f"SDCARD/{R.SUBDIR}/{R.CLIPS['sweep']['file']}" and room.state()["source"] == "library" and room._ours({"file": cur}), "the clip is copied there and played as a file")
+    check(cur == f"{R.SUBDIR}/{R.CLIPS['sweep']['file']}" and room.state()["source"] == "library" and room._ours({"file": cur}), "the clip is copied there and played as a file")
     check(audio_md5((TMP / "music" / cur).read_bytes()) == AUDIO_MD5["sweep"], "unchanged")
-    (top / R.SUBDIR / "mine.flac").write_bytes(b"x")
+    (top / "mine.flac").write_bytes(b"x")
     room.finish(True)
-    check([p.name for p in (top / R.SUBDIR).iterdir()] == ["mine.flac"] and len(pl.queue()) == 4, "afterwards the copy is gone, someone else's file is not")
-    (top / R.SUBDIR / "mine.flac").unlink()
+    check([p.name for p in top.iterdir()] == ["mine.flac"] and len(pl.queue()) == 4, "afterwards the copy is gone, someone else's file is not")
+    (top / "mine.flac").unlink()
     room.play("sweep")
     room.finish(True)
-    check(top.is_dir() and not list(top.iterdir()), "and nor is an empty folder left behind")
+    check(top.is_dir() and not list(top.iterdir()), "the empty folder stays for the next time")
     top.rmdir()
 
     print("things that go differently")
