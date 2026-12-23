@@ -595,6 +595,8 @@ def main():
         pg.click("[data-v=room]")
         pg.wait_for_selector("#v-room [data-clip=level] button")
         check(pg.locator("#tabs [data-v=room]").inner_text().strip() == "Room correction helper", "the side menu names the page in full")
+        r = pg.evaluate("(()=>{const n=document.getElementById('rnote'),t=n.getBoundingClientRect();return {txt:n.innerText,top:t.top,bottom:t.bottom,h:innerHeight,prev:n.previousElementSibling.tagName}})()")
+        check("meant to work with the Calibrate Stereo app" in r["txt"] and r["prev"] == "H1" and r["bottom"] < r["h"], "the page says at the top that it goes with the Calibrate Stereo app")
         check(pg.is_disabled("[data-clip=level] button") and pg.is_disabled("[data-clip=sweep] button"), "nothing can be played before the volume box is ticked")
         pg.check("#rquiet")
         pg.click("[data-clip=level] button")
