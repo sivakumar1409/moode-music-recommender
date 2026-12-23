@@ -31,14 +31,16 @@ FOLDER = config.ROOT / "assets" / "room"
 PATH = "/api/room/file/"
 IDLE_SECONDS = 1800
 RATE = "48000"
+LOAD_SECONDS = 3.0                      # paused at the start so that MPD fills its buffer before anything is heard
 
 # parts: (from, to, what is heard), in seconds. The clips are made by calibrate-stereo (stereo_app/measure.py) and must stay the
-# same: it looks for these exact signals in the recording.
+# same: it looks for these exact signals in the recording. The sweep has 6 s of extra silence in front: MPD can run dry for a moment
+# just after it starts ("Decoder is too slow; playing silence"), and between the markers that would spoil the measurement.
 CLIPS = {
     "level": {"file": "1_level_check_left_then_right.flac", "title": "Level check: left, then right", "duration": 34.0,
               "parts": [(1.0, 16.0, "Left speaker"), (18.0, 33.0, "Right speaker")]},
-    "sweep": {"file": "2_stereo_sweep_48k.flac", "title": "Stereo sweep", "duration": 31.3,
-              "parts": [(1.5, 1.75, "Start marker"), (2.75, 13.7, "Left speaker"), (16.2, 27.1, "Right speaker"), (29.6, 29.9, "End marker")]},
+    "sweep": {"file": "2_stereo_sweep_48k.flac", "title": "Stereo sweep", "duration": 37.3,
+              "parts": [(7.5, 7.75, "Start marker"), (8.75, 19.7, "Left speaker"), (22.2, 33.1, "Right speaker"), (35.6, 35.9, "End marker")]},
 }
 
 
@@ -49,10 +51,11 @@ class Room:
         self.moode_web = moode_web
         self.lock = threading.RLock()
         self.clip = None                    # the clip last started
-        self.status, self.message = "idle", ""          # idle | playing | paused | done | stopped | error
+        self.status, self.message = "idle", ""          # idle | loading | playing | paused | done | stopped | error
         self.started = self.last = time.time()
         self.cdsp, self.cdsp_at, self.cdsp_busy = None, 0.0, False
         self.wake = threading.Event()
+        self.turn = 0                       # counts the plays, so a late start never touches a newer one
         self.saved = self._read_note()      # a session that was open when the program stopped
         self._hold(self.saved is not None)
 
@@ -145,6 +148,7 @@ class Room:
             self._try(c.addtagid, new, "Title", info["title"])
             self._try(c.addtagid, new, "Artist", "Room correction")
             c.playid(new)
+            c.pause(1)
         with self.lock:
             try:
                 self.player._do(run)
@@ -157,11 +161,25 @@ class Room:
             except OSError as e:
                 self._hold(self.saved is not None)
                 raise PlayerError(f"could not save the player's settings first, so nothing was played ({e})", 500)
-            self.clip, self.status, self.message = clip, "playing", ""
+            self.clip, self.status, self.message = clip, "loading", ""
             self.started = self.last = time.time()
+            self.turn += 1
+            threading.Thread(target=self._go, args=(self.turn,), daemon=True).start()
         self.wake.set()
         log.info("playing %s (%s)", clip, url)
         return self.state()
+
+    def _go(self, turn):
+        """The buffer had time to fill: let the clip sound, unless it was stopped or another one was started."""
+        time.sleep(LOAD_SECONDS)
+        with self.lock:
+            if turn != self.turn or self.status != "loading":
+                return
+            try:
+                self.player._do(lambda c: c.pause(0) if self._ours(c.currentsong()) else None)
+                self.status, self.started = "playing", time.time()
+            except PlayerError as e:
+                self.status, self.message = "error", f"the clip could not be started: {e}"
 
     def stop(self):
         def run(c):
@@ -169,7 +187,7 @@ class Room:
                 c.stop()
         with self.lock:
             self.player._do(run)
-            if self.status in ("playing", "paused"):
+            if self.status in ("loading", "playing", "paused"):
                 self.status = "stopped"
         return self.state()
 
@@ -212,12 +230,14 @@ class Room:
                 return st
             now = time.time()
             if state in ("play", "pause") and ours:
-                self.status, self.last = ("playing" if state == "play" else "paused"), now
+                self.last = now
+                if self.status != "loading":
+                    self.status = "playing" if state == "play" else "paused"
                 self.message = ""
             elif state in ("play", "pause"):
                 self.finish(leave_playing=True)
             else:
-                if self.status in ("playing", "paused"):
+                if self.status in ("loading", "playing", "paused"):
                     if st.get("error"):
                         self.status, self.message = "error", f"The player reports: {st['error']}"
                     elif now - self.started >= CLIPS[self.clip]["duration"] - 3:
@@ -260,7 +280,7 @@ class Room:
     def state(self):
         st = self._look()
         with self.lock:
-            s, live = self.saved, self.status in ("playing", "paused")
+            s, live = self.saved, self.status in ("loading", "playing", "paused")
             audio = st.get("audio", "") if live else ""
             vol = st.get("volume")
             return {"clips": [dict(id=k, title=v["title"], duration=v["duration"], parts=v["parts"]) for k, v in CLIPS.items()],

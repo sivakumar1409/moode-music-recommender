@@ -602,6 +602,9 @@ def main():
         pg.click("[data-clip=level] button")
         pg.wait_for_function("document.querySelector('[data-clip=level] button').textContent==='Stop'")
         check(mpd.current()["file"].endswith(R.CLIPS["level"]["file"]), "Play plays the level check in moOde")
+        pg.wait_for_function("document.querySelector('[data-clip=level] .now').innerText.includes('Loading')")
+        pg.wait_for_function("RM.d.status==='playing'", timeout=8000)
+        check(mpd.state == "play", "after loading it first")
         with mpd.cv:
             mpd.elapsed = 5
         pg.wait_for_function("document.querySelector('[data-clip=level] .now').innerText.includes('Left speaker')", timeout=4000)

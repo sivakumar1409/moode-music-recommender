@@ -28,7 +28,7 @@ from test_player import SONGS, check, passed, wait_for  # noqa: E402
 
 FILES = [s["file"] for s in SONGS]
 # FLAC's own fingerprint of the audio: the clips must stay exactly what Calibrate Stereo looks for in a recording
-AUDIO_MD5 = {"level": "d6b10d34aabc8396418d2bedd4b2b146", "sweep": "088e9d585be71e7cf1f2de5c00c20aba"}
+AUDIO_MD5 = {"level": "d6b10d34aabc8396418d2bedd4b2b146", "sweep": "23019dd0f68076d18fc5343bad824907"}
 
 
 def audio_md5(data):
@@ -62,6 +62,7 @@ def main():
     threading.Thread(target=moode.serve_forever, daemon=True).start()
 
     pl = P.Player("127.0.0.1", port, moode_web="")
+    R.LOAD_SECONDS = 0.4
     room = R.Room(pl, helper, moode_web=f"http://127.0.0.1:{moode.server_address[1]}").start()
     webui.HOOKS["room"] = room
     web = ThreadingHTTPServer(("127.0.0.1", 0), webui.Handler)
@@ -108,6 +109,9 @@ def main():
     wait_for(lambda: helper.cur["elapsed"] == 12, "and its position")
     asks = len(asked)
     st = room.play("level")
+    check(st["status"] == "loading" and mpd.state == "pause", "the clip is loaded first, silently")
+    wait_for(lambda: room.state()["status"] == "playing" and mpd.state == "play", "then it starts by itself")
+    st = room.state()
     with mpd.cv:
         cur, opts, ver = mpd.current(), dict(mpd.opts), (mpd.xfade, mpd.gain)
     check(cur["file"] == base + R.PATH + R.CLIPS["level"]["file"] and mpd.state == "play", "the clip plays, streamed from this program")
@@ -128,6 +132,15 @@ def main():
     check([q["uri"] for q in pl.queue()][:4] == FILES[:4] and len(pl.queue()) == 5, "the next clip takes the first one's place in the queue")
     check(room.state()["interrupted"] == "Alpha", "and the interrupted song is still remembered")
     check(room.stop()["status"] == "stopped" and mpd.state == "stop", "Stop stops")
+    time.sleep(0.6)
+    check(mpd.state == "stop" and room.state()["status"] == "stopped", "also while loading: it does not start afterwards")
+    room.play("level")
+    time.sleep(0.2)
+    room.play("sweep")
+    time.sleep(0.3)
+    check(room.state()["status"] == "loading", "a newer play gets its full loading time")
+    wait_for(lambda: room.state()["status"] == "playing" and mpd.current()["file"].endswith("sweep_48k.flac"), "and is the one that sounds")
+    room.stop()
     wait_for(lambda: room.state()["camilla"] == "stereo.yml", "moOde's CamillaDSP configuration is shown")
 
     print("finish and resume")

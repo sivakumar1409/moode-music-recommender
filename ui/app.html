@@ -1164,7 +1164,7 @@ function pollRoom(){if(curView==="room"&&!document.hidden&&!RM.busy)rapi("state"
 setInterval(pollRoom,1000);
 function renderRoom(){
   const d=RM.d;if(!d)return;
-  const live=d.status==="playing"||d.status==="paused",c=d.camilla;
+  const live=["loading","playing","paused"].includes(d.status),c=d.camilla;
   $("rcam").innerHTML=c==null?'<p>CamillaDSP must be off while you measure, and on when you verify a correction.</p>'
     :c.toLowerCase()==="off"?'<p>CamillaDSP is off: right for measuring. To verify a correction, switch it on in moOde first.</p>'
     :`<div class="warnbox">CamillaDSP is on (<b>${esc(c)}</b>). That is right for verifying a correction. For a new measurement, switch it off in moOde first.</div>`;
@@ -1186,10 +1186,10 @@ function renderRoom(){
   roomTick();
 }
 function roomTick(){
-  const d=RM.d;if(!d||curView!=="room"||!(d.status==="playing"||d.status==="paused"))return;
+  const d=RM.d;if(!d||curView!=="room"||!["loading","playing","paused"].includes(d.status))return;
   const k=d.clips.find(x=>x.id===d.clip),el=document.querySelector(`#v-room .clip[data-clip="${d.clip}"]`);if(!k||!el||!el.firstChild)return;
   const t=Math.min(k.duration,d.elapsed+(d.status==="playing"?(performance.now()-RM.at)/1000:0));
-  const p=k.parts.find(q=>t>=q[0]&&t<q[1]),x=d.status==="paused"?"Paused: stop and play it again":p?p[2]:"Silence",n=el.querySelector(".now>div");
+  const p=k.parts.find(q=>t>=q[0]&&t<q[1]),x=d.status==="loading"?"Loading the clip…":d.status==="paused"?"Paused: stop and play it again":p?p[2]:t<k.parts[0][0]?"Starting…":"Silence",n=el.querySelector(".now>div");
   if(n.textContent!==x)n.textContent=x;
   el.querySelector(".meter b").style.width=(100*t/k.duration)+"%";
 }
