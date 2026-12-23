@@ -8,7 +8,7 @@ real player, DAC and amplifier. The measuring itself is done by Calibrate Stereo
   POST /api/room/finish  {resume}    put everything back; resume: carry on with the song that was interrupted
 
 The first play starts a "session": the song that was playing is remembered, and random, repeat, single, consume, crossfade and
-ReplayGain (each would spoil a measurement) are noted and switched off. The session ends with Finish, when something else
+ReplayGain (each would spoil a measurement) are noted and switched off, and so are outputs that send the music over the network. The session ends with Finish, when something else
 is played, or after 30 minutes without a clip; then the clip leaves the queue and the settings come back. The note is a file, so
 this also works after a restart. During a session the recommender is on hold: an interrupted song is not a skip, nothing is
 queued behind a clip, and nothing is recalculated. update.py sees the note and does not scan or embed either.
@@ -36,8 +36,10 @@ FOLDER = config.ROOT / "assets" / "room"
 PATH = "/api/room/file/"
 IDLE_SECONDS = 1800
 RATE = "48000"
-# A clip streamed from this program (http) made MPD run dry in the middle of a sweep on a Pi that was otherwise idle, so MPD gets a
-# real file wherever that is possible: from memory over its local socket, else from a folder in
+# MPD outputs that send the music over the network. MPD only works a short way ahead of its slowest output, so with moOde's "HTTP Server"
+# on, the DAC ran dry in the middle of a sweep ("Decoder is too slow") on a Pi that was otherwise idle. They are off during a session.
+NETWORK_OUTPUTS = ("httpd", "shout")
+# MPD gets a real file wherever that is possible, so that the network plays no part: from memory over its local socket, else from a folder in
 # MPD's music folder that install.sh makes for this program (moOde has no local socket, and only root can write there).
 SHM = Path("/dev/shm")
 SUBDIR = "room-correction-clips"
@@ -222,6 +224,31 @@ class Room:
                 "modes": {"random": st.get("random", "0"), "repeat": st.get("repeat", "0"), "single": st.get("single", "0"),
                           "consume": st.get("consume", "0"), "crossfade": st.get("xfade", "0"), "replay_gain_mode": gain}}
 
+    @staticmethod
+    def _network_outputs(c):
+        """The enabled network outputs, as [id, name]. None when nothing else is on: then one of them is what the person hears."""
+        on = [o for o in c.outputs() if str(o.get("outputenabled")) == "1"]
+        net = [[str(o["outputid"]), o.get("outputname", "")] for o in on if o.get("plugin") in NETWORK_OUTPUTS]
+        return net if len(net) < len(on) else []
+
+    def _outputs_off(self, c):
+        """Every time a clip starts, because moOde may have switched one on again."""
+        net = self._try(self._network_outputs, c) or []
+        known = self.saved.setdefault("outputs", [])
+        new = [o for o in net if o not in known]
+        if new:
+            known += new
+            self._write_note(self.saved)                           # first, so a crash from here on can be undone
+        for o in net:
+            self._try(c.disableoutput, o[0])
+            log.info("output %s is off during the session", o[1])
+
+    def _outputs_back(self, c, outputs):
+        now = {str(o.get("outputid")): o.get("outputname", "") for o in (self._try(c.outputs) or [])} if outputs else {}
+        for i, name in outputs:
+            if now.get(i) == name:
+                self._try(c.enableoutput, i)
+
     def _set_modes(self, c, modes):
         for name in ("consume", "random", "repeat", "single", "crossfade", "replay_gain_mode"):
             if modes.get(name) is not None:
@@ -247,6 +274,7 @@ class Room:
             self._hold(True)
             self._set_modes(c, {"consume": 0, "random": 0, "repeat": 0, "single": 1, "crossfade": 0, "replay_gain_mode": "off"})
             c.stop()
+            self._outputs_off(c)
             self._remove_clips(c)
             self._try(c.clearerror)
             new, self.source = self._add(c, info["file"])
@@ -310,6 +338,7 @@ class Room:
                 self._remove_clips(c)
                 self._clean_up(c)
                 self._set_modes(c, s["modes"])
+                self._outputs_back(c, s.get("outputs") or [])
                 if resume and not leave_playing and s.get("songid") is not None:
                     if any(str(e.get("id")) == str(s["songid"]) for e in c.playlistinfo()):
                         c.seekid(int(s["songid"]), f"{num(s.get('elapsed')):.2f}")

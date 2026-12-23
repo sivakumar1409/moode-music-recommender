@@ -56,7 +56,7 @@ class State:
         self.taste = taste.Taste()
         self.taste_lock = threading.Lock()      # one re-learning at a time, so an older result can never overwrite a newer one
         self.taste_sig, self.taste_at = 0, 0.0
-        self.quiet = False          # room correction clips are playing (room.py): no background work, it can make the sound drop out
+        self.quiet = False          # room correction clips are playing (room.py): no background work
         self.offline = None         # ids of drives that are away right now
 
     @property

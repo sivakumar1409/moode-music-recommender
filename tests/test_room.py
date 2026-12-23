@@ -136,6 +136,10 @@ def main():
     time.sleep(0.4)
     check(n and len(work) == n, "the background work of the recommender stands still")
     check(update.room_correction_open(), "and no scan or embedding may start")
+    on = lambda: [o[0] for o in mpd.outputs if o[2]]
+    check(on() == ["ALSA Default"], "the HTTP Server output is off, the DAC's is on")
+    with mpd.cv:
+        mpd.outputs[2][2] = True                                   # moOde switched it on again
     print("one clip after another")
     room.started -= 60
     end()
@@ -144,6 +148,7 @@ def main():
     room.play("sweep")
     check([q["uri"] for q in pl.queue()][:4] == FILES[:4] and len(pl.queue()) == 5, "the next clip takes the first one's place in the queue")
     check(room.state()["interrupted"] == "Alpha", "and the interrupted song is still remembered")
+    check(on() == ["ALSA Default"], "the HTTP Server output is switched off again")
     check(room.stop()["status"] == "stopped" and mpd.state == "stop", "Stop stops")
     time.sleep(0.6)
     check(mpd.state == "stop" and room.state()["status"] == "stopped", "also while loading: it does not start afterwards")
@@ -164,6 +169,20 @@ def main():
     check(opts == {"repeat": 1, "random": 0, "single": 0, "consume": 1} and ver == (5, "auto"), "every setting is back")
     check([q["uri"] for q in pl.queue()][:4] == FILES[:4] and not any(R.PATH in q["uri"] for q in pl.queue()), "the queue is as it was")
     check(not st["session"] and not room.note.exists(), "the session is closed")
+    check(on() == ["ALSA Default", "HTTP Server"], "the HTTP Server output is on again, the others are as they were")
+    with mpd.cv:
+        mpd.outputs[2][2] = False
+    room.play("level")
+    room.finish(False)
+    check(on() == ["ALSA Default"], "an output that was off before stays off")
+    with mpd.cv:
+        mpd.outputs[0][2], mpd.outputs[2][2] = False, True
+    room.play("level")
+    check(on() == ["HTTP Server"], "it is left on when it is the only one")
+    room.finish(False)
+    with mpd.cv:
+        mpd.outputs[0][2] = True
+    pl.command({"cmd": "playpos", "pos": 0})
     wait_for(lambda: helper.cur and helper.cur["rel"] == "Album A/01 Alpha.flac", "the recommender follows the music again")
 
     n = len(work)
@@ -194,7 +213,9 @@ def main():
     room.play("level")
     again = R.Room(pl, helper)                                     # the program was restarted in the middle
     check(again.saved and again.saved["songid"] is not None and helper.hold, "an open session survives a restart")
+    check(on() == ["ALSA Default"], "with the output still off")
     again.finish(False)
+    check(on() == ["ALSA Default", "HTTP Server"], "which is put back too")
     check(mpd.state == "stop" and mpd.xfade == 5 and len(pl.queue()) == len([q for q in pl.queue() if R.PATH not in q["uri"]]), "and can still be put back")
     room.saved = None
     room.play("sweep")

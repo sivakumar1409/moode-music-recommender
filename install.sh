@@ -240,7 +240,7 @@ SUDO
   else warn "could not install the sudo rule for the control page; it will start the embedder without the service limits"; fi
   rm -f "$SUDOERS_TMP"
   # the Room correction helper gives MPD its two test clips as files, through a folder in MPD's own music folder (empty outside a
-  # session). Only when MPD runs on this machine; without it the clips are streamed, which can drop out.
+  # session). Only when MPD runs on this machine; without it the clips are streamed.
   MPD_MUSIC="$(awk '$1=="music_directory"{gsub(/"/,"",$2); print $2; exit}' /etc/mpd.conf 2>/dev/null || true)"
   if [ -n "$MPD_MUSIC" ] && [ -d "$MPD_MUSIC" ]; then
     CLIPS_DIR="$MPD_MUSIC/room-correction-clips"

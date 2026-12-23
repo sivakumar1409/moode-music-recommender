@@ -12,6 +12,7 @@ class FakeMPD:
         """songs: [{file, title, artist, album, albumartist, track, duration}]; covers: {folder: bytes}"""
         self.cv = threading.Condition()
         self.songs = {s["file"]: s for s in songs}
+        self.outputs = [["ALSA Default", "alsa", True], ["ALSA Bluetooth", "alsa", False], ["HTTP Server", "httpd", True]]
         self.covers = covers or {}
         self.queue = []                       # [{"id": int, "file": uri}]
         self.next_id = 100
@@ -97,6 +98,11 @@ class FakeMPD:
                 raise ValueError("No such directory")
             self.version += 1
             self.emit("playlist")
+        elif cmd == "outputs":
+            for i, (name, plugin, on) in enumerate(self.outputs):
+                out += [("outputid", i), ("outputname", name), ("plugin", plugin), ("outputenabled", int(on))]
+        elif cmd in ("enableoutput", "disableoutput"):
+            self.outputs[int(a[0])][2] = cmd == "enableoutput"
         elif cmd == "update":                  # reads the test's own music folder, like MPD does
             top = os.environ.get("MUSICREC_MPD_MUSIC_DIR")
             for d, _, names in os.walk(os.path.join(top, a[0] if a else "")) if top else ():
