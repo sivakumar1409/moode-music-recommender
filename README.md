@@ -5,6 +5,9 @@ built on your own music library.
 
 ## Install
 
+**New to moOde?** Follow the [step-by-step installation guide with pictures](https://listendeeper.avislabs.in/articles/install-moode-deeper-moode/)
+([தமிழ்](https://listendeeper.avislabs.in/ta/articles/install-moode-deeper-moode/)). It starts from an empty memory card. If moOde is already running, carry on here.
+
 Run this **on the Raspberry Pi that runs moOde** (Raspberry Pi OS Lite, 64-bit; about 3 GB of free space and internet
 access). Paste it into the Pi's terminal:
 
